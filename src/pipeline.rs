@@ -11,6 +11,13 @@ use crate::{Event, Flow, Process};
 ///   outer pipeline also stops immediately.
 /// * [`Flow::Drop`] — discard the event; no production is emitted.
 ///
+/// # Empty pipeline behaviour
+///
+/// A pipeline with no stages is a **pass-through**: [`run`](Pipeline::run) returns
+/// `Flow::Continue(source)` unchanged.  When registered with a [`Dispatcher`](crate::Dispatcher),
+/// this means every emitted event for that ID will appear in productions.
+/// If this is unintentional, check [`is_empty`](Pipeline::is_empty) before registering.
+///
 /// `Pipeline` itself implements [`Process`], so pipelines can be nested.
 #[derive(Default, Debug)]
 pub struct Pipeline {
@@ -18,6 +25,7 @@ pub struct Pipeline {
 }
 
 impl Pipeline {
+    #[must_use]
     pub fn new() -> Self { Self::default() }
 
     /// Append a processing stage.
@@ -36,7 +44,15 @@ impl Pipeline {
     pub fn clear_stages(&mut self) { self.stages.clear(); }
 
     /// Returns the number of stages in this pipeline.
+    #[must_use]
     pub fn stage_count(&self) -> usize { self.stages.len() }
+
+    /// Returns `true` if this pipeline has no stages.
+    ///
+    /// An empty pipeline acts as a pass-through: every event it receives is
+    /// emitted unchanged as a [`Flow::Continue`] production.
+    #[must_use]
+    pub fn is_empty(&self) -> bool { self.stages.is_empty() }
 
     /// Run the pipeline, returning the [`Flow`] produced by the last deciding stage.
     ///

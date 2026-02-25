@@ -275,7 +275,7 @@ fn dispatcher_drop_pipeline_no_production() {
 fn dispatcher_unreg_removes_pipeline() {
     let mut d = Dispatcher::new();
     d.register(EV_ADD, make_add_pipeline());
-    d.unregister(&EV_ADD);
+    d.unregister(EV_ADD);
     d.emit(Box::new(BasicEvent::new(EV_ADD, 5_i32)));
     d.run();
     assert!(d.take_productions().is_empty());
@@ -453,11 +453,11 @@ fn pipeline_clear_stages() {
 #[test]
 fn dispatcher_has_pipeline() {
     let mut d = Dispatcher::new();
-    assert!(!d.has_pipeline(&EV_ADD));
+    assert!(!d.has_pipeline(EV_ADD));
     d.register(EV_ADD, make_add_pipeline());
-    assert!(d.has_pipeline(&EV_ADD));
-    d.unregister(&EV_ADD);
-    assert!(!d.has_pipeline(&EV_ADD));
+    assert!(d.has_pipeline(EV_ADD));
+    d.unregister(EV_ADD);
+    assert!(!d.has_pipeline(EV_ADD));
 }
 
 #[test]
@@ -469,6 +469,6 @@ fn dispatcher_registered_ids() {
     let mut ids: Vec<u64> = d.registered_ids().copied().collect();
     ids.sort();
     assert_eq!(ids, vec![EV_ADD, EV_OUT]);
-    d.unregister(&EV_ADD);
+    d.unregister(EV_ADD);
     assert_eq!(d.registered_ids().count(), 1);
 }

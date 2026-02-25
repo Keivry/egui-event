@@ -251,7 +251,7 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
         _ => {
             return syn::Error::new_spanned(
                 name,
-                "#[derive(Event)] supports structs and enums only",
+                "#[derive(Event)] is only supported on structs and enums, not unions"
             )
             .to_compile_error()
             .into();

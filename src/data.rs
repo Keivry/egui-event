@@ -66,6 +66,7 @@ impl DataType {
     /// assert_eq!(*x, 1);
     /// assert_eq!(*y, 2);
     /// ```
+    #[must_use]
     pub fn as_pair<A: 'static, B: 'static>(&self) -> Option<(&A, &B)> {
         if let DataType::Complex(vs) = self
             && vs.len() == 2
@@ -92,6 +93,7 @@ impl DataType {
     /// assert_eq!(*y, 2);
     /// assert_eq!(z, "hi");
     /// ```
+    #[must_use]
     pub fn as_triple<A: 'static, B: 'static, C: 'static>(&self) -> Option<(&A, &B, &C)> {
         if let DataType::Complex(vs) = self
             && vs.len() == 3
@@ -108,6 +110,7 @@ impl DataType {
     ///
     /// Returns `Some((&A, &B, &C, &D))` when the payload is `Complex` with exactly
     /// four elements whose types match; `None` otherwise.
+    #[must_use]
     pub fn as_quad<A: 'static, B: 'static, C: 'static, D: 'static>(
         &self,
     ) -> Option<(&A, &B, &C, &D)> {

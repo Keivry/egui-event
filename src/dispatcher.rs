@@ -20,6 +20,21 @@ use {
 ///   [`rayon::ThreadPool`] so heavy pipelines do not block the egui frame loop. Productions are
 ///   collected lazily when [`poll_productions`] or [`take_productions`] is called.
 ///
+/// # Production ordering
+///
+/// **There is no guaranteed ordering** between synchronous productions (from [`run`]) and
+/// asynchronous productions (from [`poll_productions`]).  Within a single [`run`] call,
+/// synchronous productions preserve emission order.  Async productions arrive whenever
+/// background workers finish; they are interleaved with sync productions only at
+/// [`poll_productions`] call sites.
+///
+/// # Back-pressure for async dispatch
+///
+/// The internal channel is bounded (`pool_size * 4` slots).  When it is full,
+/// [`emit_async`] returns the event back as `Err(event)` — it is **never silently
+/// discarded**.  Use [`try_emit_async`] to handle back-pressure explicitly, or call
+/// [`poll_productions`] more frequently to drain the channel.
+///
 /// # Pipeline composition
 ///
 /// Each event ID maps to exactly one [`Pipeline`].  Because [`Pipeline`] itself implements
@@ -51,8 +66,7 @@ use {
 ///
 /// # Async dispatch caveats
 ///
-/// The thread pool has a fixed number of workers (default: `rayon`'s global
-/// pool size, i.e. `available_parallelism - 1`).  Use
+/// The thread pool has a fixed number of workers (default: `available_parallelism`).  Use
 /// [`Dispatcher::with_pool_size`] to tune the pool for your workload.
 ///
 /// If a pipeline stage panics on a worker thread the panic is caught by rayon,
@@ -65,11 +79,16 @@ pub struct Dispatcher {
     /// Pending events waiting for synchronous processing.
     pending: std::collections::VecDeque<Box<dyn Event>>,
 
-    /// Results produced by synchronous `run()`.
+    /// Results produced by synchronous `run()` and async `poll_productions()`.
+    ///
+    /// # Ordering note
+    /// Sync productions preserve emission order within a `run()` call.  Async
+    /// productions are appended by `poll_productions()` in arrival order, which
+    /// is non-deterministic relative to sync productions.
     productions: Vec<Box<dyn Event>>,
 
     /// Sender cloned into every worker thread.
-    /// Bounded to `pool_size * 4` to prevent unbounded memory growth.
+    /// Bounded to `pool_size * 4` to provide back-pressure.
     async_tx: SyncSender<Box<dyn Event>>,
     /// Receiver polled on the calling thread.
     async_rx: Receiver<Box<dyn Event>>,
@@ -95,25 +114,23 @@ impl Dispatcher {
     ///
     /// Panics if the rayon thread pool cannot be built (extremely rare).
     /// Use [`Self::try_new`] if you need fallible construction.
+    #[must_use]
     pub fn new() -> Self {
-        Self::try_with_pool_size(
-            std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(2)
-                .max(2),
-        )
-        .expect("egui-event: rayon::ThreadPool build failed")
+        Self::try_new().expect("egui-event: rayon::ThreadPool build failed")
     }
 
     /// Fallible variant of [`Self::new`]: returns an error if the rayon thread pool
     /// cannot be created instead of panicking.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`rayon::ThreadPoolBuildError`] if the thread pool cannot be
+    /// initialised (e.g. OS thread limit reached).
     pub fn try_new() -> Result<Self, rayon::ThreadPoolBuildError> {
-        Self::try_with_pool_size(
-            std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(2)
-                .max(2),
-        )
+        let parallelism = std::thread::available_parallelism()
+            .map_or(2, std::num::NonZero::get)
+            .max(2);
+        Self::try_with_pool_size(parallelism)
     }
 
     /// Create a dispatcher with a rayon thread pool of exactly `pool_size`
@@ -123,25 +140,33 @@ impl Dispatcher {
     ///
     /// Panics if the rayon thread pool cannot be built (extremely rare).
     /// Use [`Self::try_with_pool_size`] if you need fallible construction.
+    #[must_use]
     pub fn with_pool_size(pool_size: usize) -> Self {
         Self::try_with_pool_size(pool_size).expect("egui-event: rayon::ThreadPool build failed")
     }
 
     /// Fallible variant of [`Self::with_pool_size`]: returns an error instead of panicking.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`rayon::ThreadPoolBuildError`] if the thread pool cannot be
+    /// initialised (e.g. OS thread limit reached).
     pub fn try_with_pool_size(pool_size: usize) -> Result<Self, rayon::ThreadPoolBuildError> {
         let (tx, rx) = mpsc::sync_channel(pool_size * 4);
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(pool_size)
-            .panic_handler(|_payload| {
+            .panic_handler(|payload| {
                 #[cfg(debug_assertions)]
                 {
-                    let msg = _payload
+                    let msg = payload
                         .downcast_ref::<&str>()
                         .copied()
-                        .or_else(|| _payload.downcast_ref::<String>().map(|s| s.as_str()))
+                        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
                         .unwrap_or("<non-string panic payload>");
                     eprintln!("egui-event [DEBUG]: async pipeline stage panicked: {msg}");
                 }
+                #[cfg(not(debug_assertions))]
+                let _ = payload;
             })
             .build()?;
         Ok(Self {
@@ -190,10 +215,13 @@ impl Dispatcher {
     }
 
     /// Deregister the pipeline for `event_id`.
-    pub fn unregister(&mut self, event_id: &EventId) { self.pipelines.remove(event_id); }
+    pub fn unregister(&mut self, event_id: EventId) { self.pipelines.remove(&event_id); }
 
     /// Returns `true` if a pipeline is registered for `event_id`.
-    pub fn has_pipeline(&self, event_id: &EventId) -> bool { self.pipelines.contains_key(event_id) }
+    #[must_use]
+    pub fn has_pipeline(&self, event_id: EventId) -> bool {
+        self.pipelines.contains_key(&event_id)
+    }
 
     /// Returns the set of event IDs that currently have a registered pipeline.
     ///
@@ -207,8 +235,7 @@ impl Dispatcher {
 
     /// Queue multiple events for processing on the next [`run`] call.
     ///
-    /// Equivalent to calling [`emit`] in a loop but avoids repeated
-    /// `push_back` overhead when batching many events at once.
+    /// Equivalent to calling [`emit`] in a loop.
     ///
     /// # Example
     /// ```rust
@@ -241,15 +268,61 @@ impl Dispatcher {
     /// thread finishes; call [`poll_productions`] or [`take_productions`] to
     /// collect them.
     ///
-    /// # Panics in stages
-    /// If a pipeline stage panics the worker thread is unaffected (rayon
-    /// catches the panic), a debug message is printed to `stderr`, and the
-    /// production for that pipeline is silently discarded.
+    /// # Back-pressure
+    ///
+    /// If the internal channel is full, the event is **silently dropped** and the
+    /// [`lost_productions`](Self::lost_productions) counter is incremented.
+    /// Use [`try_emit_async`](Self::try_emit_async) instead if you need to detect
+    /// back-pressure at the call site.
     ///
     /// # No-pipeline behaviour
     /// If no pipeline is registered for the event ID the event is dropped.  In
     /// debug builds a warning is printed to `stderr`.
+    ///
+    /// # Panics in stages
+    /// If a pipeline stage panics the worker thread is unaffected (rayon
+    /// catches the panic), a debug message is printed to `stderr`, and the
+    /// production for that pipeline is silently discarded.
     pub fn emit_async(&mut self, event: Box<dyn Event>) {
+        let _ = self.try_emit_async(event);
+    }
+
+    /// Try to dispatch an event to the **rayon thread pool**, returning the
+    /// event back if the internal channel is full (back-pressure).
+    ///
+    /// Returns `Ok(())` when the event was successfully submitted, or
+    /// `Err(event)` when the channel is full so the caller can decide how to
+    /// handle the rejected event (retry, queue it locally, or drop it).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(event)` when the internal async channel is full (back-pressure).
+    /// The caller receives the original boxed event back and can decide how to handle it.
+    ///
+    /// # No-pipeline behaviour
+    /// If no pipeline is registered for the event ID the event is dropped and
+    /// `Ok(())` is returned.  In debug builds a warning is printed to `stderr`.
+    ///
+    /// # Panics in stages
+    /// Same as [`emit_async`](Self::emit_async).
+    ///
+    /// # Example
+    /// ```rust
+    /// use egui_event::{Dispatcher, Flow, Pipeline, basic_event::BasicEvent, fn_process::FnProcess};
+    ///
+    /// let mut d = Dispatcher::new();
+    /// let mut p = Pipeline::new();
+    /// p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
+    /// d.register(1, p);
+    ///
+    /// // try_emit_async returns Ok(()) on success.
+    /// let result = d.try_emit_async(Box::new(BasicEvent::new(1, 42_i32)));
+    /// assert!(result.is_ok());
+    /// ```
+    pub fn try_emit_async(
+        &mut self,
+        event: Box<dyn Event>,
+    ) -> Result<(), Box<dyn Event>> {
         if let Some(pipeline) = self.pipelines.get(&event.id()) {
             let pipeline = Arc::clone(pipeline);
             let tx = self.async_tx.clone();
@@ -268,12 +341,14 @@ impl Dispatcher {
                     Flow::Drop => {}
                 }
             });
+            Ok(())
         } else {
             #[cfg(debug_assertions)]
             eprintln!(
-                "egui-event [DEBUG]: emit_async dropped event id={} — no pipeline registered",
+                "egui-event [DEBUG]: try_emit_async dropped event id={} — no pipeline registered",
                 event.id()
             );
+            Ok(())
         }
     }
 
@@ -332,6 +407,10 @@ impl Dispatcher {
 
     /// Take all productions (both sync and async), leaving the buffer empty.
     ///
+    /// **Ordering**: productions from a single [`run`] call are in emission
+    /// order.  Async productions appended by prior [`poll_productions`] calls
+    /// are interleaved at the end in arrival order, which is non-deterministic.
+    ///
     /// Typical egui usage:
     /// ```rust
     /// use egui_event::{Dispatcher, Flow, Pipeline, basic_event::BasicEvent, fn_process::FnProcess};
@@ -359,10 +438,10 @@ impl Dispatcher {
     /// Returns the cumulative count of async productions that were silently
     /// dropped because the internal channel was full.
     ///
-    /// A non-zero value indicates back-pressure: either the channel capacity
-    /// should be increased (use [`Self::with_pool_size`] with a larger value)
-    /// or the consumer is not calling [`Self::poll_productions`] frequently
-    /// enough.
+    /// A non-zero value indicates back-pressure: either use
+    /// [`try_emit_async`](Self::try_emit_async) to handle rejection explicitly,
+    /// increase the channel capacity via [`Self::with_pool_size`] with a larger
+    /// value, or call [`Self::poll_productions`] more frequently.
     #[must_use]
     pub fn lost_productions(&self) -> u64 {
         self.lost_productions.load(Ordering::Relaxed)

@@ -29,6 +29,7 @@ impl BasicEvent {
     }
 
     /// Access the raw payload without going through the trait object.
+    #[must_use]
     pub fn payload(&self) -> &DataType { &self.data }
 }
 
