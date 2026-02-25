@@ -79,7 +79,7 @@ fn bench_sync_dispatch_stage_count(c: &mut Criterion) {
     group.finish();
 }
 
-/// Fan-out: one event dispatched to N pipelines (multi-pipeline per event ID).
+/// Composed pipelines: one event dispatched through N chained sub-pipelines.
 fn bench_sync_fanout(c: &mut Criterion) {
     let mut group = c.benchmark_group("sync_fanout");
 
@@ -89,10 +89,12 @@ fn bench_sync_fanout(c: &mut Criterion) {
             &subscribers,
             |b, &n| {
                 let mut d = Dispatcher::new();
-                d.register(1, pass_through_pipeline(1));
+                // Compose n pass-through sub-pipelines as nested stages.
+                let mut root = pass_through_pipeline(1);
                 for _ in 1..n {
-                    d.register_additional(1, pass_through_pipeline(1));
+                    root.add_stage(Box::new(pass_through_pipeline(1)));
                 }
+                d.register(1, root);
 
                 b.iter(|| {
                     d.emit(Box::new(BasicEvent::new(1, 0_i32)));

@@ -29,13 +29,11 @@ Any `Send + Sync + 'static` type that carries an `EventId` (`u64`) and a
 `DataType` payload.
 
 ```rust
-use egui_event::basic_event::BasicEvent;
-use egui_event::Event;
+use egui_event::{Event, try_extract, basic_event::BasicEvent};
 
 let ev = BasicEvent::new(1, 42_i32);
 assert_eq!(ev.id(), 1);
-assert_eq!(ev.data().as_i32(), Some(42));
-```
+assert_eq!(try_extract!(ev.data(), i32).copied(), Some(42));
 
 Or derive it automatically:
 
@@ -64,15 +62,16 @@ Typed payload enum.  Supports primitive scalars, composite values, and
 arbitrary user types via `Custom(Arc<dyn Any + Send + Sync>)`.
 
 ```rust
-use egui_event::DataType;
+use egui_event::{DataType, try_extract};
 
 // Primitives
 let _ = DataType::from(42_i32);
 let _ = DataType::from("hello");
 
-// Tuple → Complex
+// Tuple → Complex — access elements via as_pair / as_triple
 let pair: DataType = (1_i32, 2_i64).into();
-assert_eq!(pair.as_i32_at(0), Some(1));
+let (a, b) = pair.as_pair::<i32, i64>().unwrap();
+assert_eq!(*a, 1);
 
 // Arbitrary struct
 #[derive(Clone)]
@@ -94,31 +93,31 @@ A pipeline is a sequence of `Box<dyn Process>` stages.  Each stage returns a
 | `Drop` | Discard the event; no production |
 
 ```rust
-use egui_event::{basic_event::BasicEvent, fn_process::FnProcess, Flow, Pipeline};
+use egui_event::{basic_event::BasicEvent, fn_process::FnProcess, try_extract, Flow, Pipeline};
 
 let mut pipeline = Pipeline::new();
 
 // Stage: add 10 to the i32 payload
 pipeline.add_stage(Box::new(FnProcess::new(|ev| {
-    let val = ev.data().as_i32().unwrap_or(0);
+    let val = try_extract!(ev.data(), i32).copied().unwrap_or(0);
     Flow::Continue(Box::new(BasicEvent::new(ev.id(), val + 10)))
 })));
 
 let result = pipeline.run(Box::new(BasicEvent::new(1, 5_i32)));
-assert_eq!(result.unwrap().data().as_i32(), Some(15));
+assert_eq!(try_extract!(result.unwrap().data(), i32).copied(), Some(15));
 ```
 
 Use `FnProcess::new(closure)` for ad-hoc stages.  For reusable logic implement
 `Process` on a named struct:
 
 ```rust
-use egui_event::{Event, Flow, Process};
+use egui_event::{Event, try_extract, Flow, Process};
 
 struct ValidatePositive;
 
 impl Process for ValidatePositive {
     fn process(&self, source: Box<dyn Event>) -> Flow {
-        if source.data().as_i32().unwrap_or(0) >= 0 {
+        if try_extract!(source.data(), i32).copied().unwrap_or(0) >= 0 {
             Flow::Continue(source)
         } else {
             Flow::Drop
@@ -133,14 +132,14 @@ The central hub.  Register pipelines by event ID, emit events, and consume
 productions each frame.
 
 ```rust
-use egui_event::{basic_event::BasicEvent, fn_process::FnProcess, Dispatcher, Flow, Pipeline};
+use egui_event::{basic_event::BasicEvent, fn_process::FnProcess, try_extract, Dispatcher, Flow, Pipeline};
 
 let mut dispatcher = Dispatcher::new();
 
 // Build and register a pipeline
 let mut p = Pipeline::new();
 p.add_stage(Box::new(FnProcess::new(|ev| {
-    let n = ev.data().as_i32().unwrap_or(0);
+    let n = try_extract!(ev.data(), i32).copied().unwrap_or(0);
     Flow::Continue(Box::new(BasicEvent::new(2, n * 2)))
 })));
 dispatcher.register(1, p);
@@ -150,7 +149,7 @@ dispatcher.emit(Box::new(BasicEvent::new(1, 21_i32)));
 dispatcher.run();
 
 let prods = dispatcher.take_productions();
-assert_eq!(prods[0].data().as_i32(), Some(42));
+assert_eq!(try_extract!(prods[0].data(), i32).copied(), Some(42));
 ```
 
 #### egui frame loop integration
@@ -191,17 +190,22 @@ dispatcher.poll_productions();
 
 ### `try_extract!` macro
 
-Convenience helper for downcasting a `DataType` payload:
+Convenience helper for downcasting a `DataType` payload.  Returns `Option<&T>`.
+Use `str` as the type to extract string payloads as `Option<&str>` directly:
 
 ```rust
-use egui_event::{try_extract, Event};
+use egui_event::{try_extract, Event, basic_event::BasicEvent};
 
-fn handle(ev: &dyn Event) {
-    let data = ev.data();         // bind before calling macro
-    if let Some(n) = try_extract!(data, i32) {
-        println!("got i32: {}", n);
-    }
+let ev = BasicEvent::new(1, 42_i32);
+let data = ev.data();         // bind before calling macro
+if let Some(n) = try_extract!(data, i32) {
+    println!("got i32: {}", n);
 }
+
+// String payload — use `str` for &str directly
+let ev = BasicEvent::new(2, "hello");
+let data = ev.data();
+assert_eq!(try_extract!(data, str), Some("hello"));
 ```
 
 ## Feature Flags
@@ -224,7 +228,7 @@ egui-event-macros = { version = "0.1" }
 cargo test
 ```
 
-34 integration tests + 12 macro_derive tests + 4 doctests cover:
+34 integration tests + 12 macro_derive tests + 13 doctests cover:
 
 - All `DataType` variants and `Complex`/`Custom` access
 - `Pipeline` flow control (`Continue`, `Break`, `Drop`, multi-stage ordering)

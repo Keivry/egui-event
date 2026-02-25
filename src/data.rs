@@ -21,19 +21,29 @@ impl private::Sealed for DataType {}
 pub enum DataType {
     None,
     Bool(bool),
+
     I8(i8),
     I16(i16),
     I32(i32),
     I64(i64),
+    I128(i128),
+
+    U8(u8),
+    U16(u16),
     U32(u32),
     U64(u64),
+    U128(u128),
     Usize(usize),
+
     F32(f32),
     F64(f64),
+
     /// A UTF-8 string payload.
     Str(String),
+
     /// Composite value (tuple, list, …).
     Complex(Vec<DataType>),
+
     /// Arbitrary user-defined type, accessible via [`EventPayload::as_any`].
     Custom(Arc<dyn Any + Send + Sync>),
 }
@@ -114,17 +124,14 @@ impl DataType {
     }
 }
 
-#[allow(deprecated)]
 impl EventPayload for DataType {
     /// Returns a reference to the inner value for downcasting.
     ///
     /// * `Custom`  — returns the inner `Arc` value directly (the user's type).
     /// * Primitive variants — returns a reference to the primitive.
     /// * `Complex` — returns a reference to the `Vec<DataType>`.
-    /// * `None`    — returns `&()` so `try_extract!(data, ())` can be used to test for a no-data
-    ///   payload without false-positive matches on `DataType` itself.
-    /// * `Str(s)`  — returns `&String` (not `&str`).  Use `try_extract!(data, String)` to downcast;
-    ///   `try_extract!(data, str)` will **not** work.
+    /// * `None`    — returns `&()` so `try_extract!(data, ())` tests for no-data payload.
+    /// * `Str(s)`  — returns `&String`.  Use `try_extract!(data, String)` to downcast.
     fn as_any(&self) -> &dyn Any {
         match self {
             DataType::Custom(v) => v.as_ref(),
@@ -133,8 +140,12 @@ impl EventPayload for DataType {
             DataType::I16(v) => v,
             DataType::I32(v) => v,
             DataType::I64(v) => v,
+            DataType::I128(v) => v,
+            DataType::U8(v) => v,
+            DataType::U16(v) => v,
             DataType::U32(v) => v,
             DataType::U64(v) => v,
+            DataType::U128(v) => v,
             DataType::Usize(v) => v,
             DataType::F32(v) => v,
             DataType::F64(v) => v,
@@ -145,184 +156,6 @@ impl EventPayload for DataType {
     }
 
     fn is_none(&self) -> bool { matches!(self, DataType::None) }
-
-    fn as_bool(&self) -> Option<bool> {
-        if let DataType::Bool(v) = self {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-
-    fn as_i8(&self) -> Option<i8> {
-        if let DataType::I8(v) = self {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-
-    fn as_i16(&self) -> Option<i16> {
-        if let DataType::I16(v) = self {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-
-    fn as_i32(&self) -> Option<i32> {
-        if let DataType::I32(v) = self {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-
-    fn as_i64(&self) -> Option<i64> {
-        if let DataType::I64(v) = self {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-
-    fn as_u32(&self) -> Option<u32> {
-        if let DataType::U32(v) = self {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-
-    fn as_u64(&self) -> Option<u64> {
-        if let DataType::U64(v) = self {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-
-    fn as_usize(&self) -> Option<usize> {
-        if let DataType::Usize(v) = self {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-
-    fn as_f32(&self) -> Option<f32> {
-        if let DataType::F32(v) = self {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-
-    fn as_f64(&self) -> Option<f64> {
-        if let DataType::F64(v) = self {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-
-    fn as_str(&self) -> Option<&str> {
-        if let DataType::Str(v) = self {
-            Some(v.as_str())
-        } else {
-            None
-        }
-    }
-
-    // `as_string` is provided by the default impl in `EventPayload` (delegates to `as_str`).
-
-    fn as_bool_at(&self, idx: usize) -> Option<bool> {
-        if let DataType::Complex(vs) = self {
-            vs.get(idx)?.as_bool()
-        } else {
-            None
-        }
-    }
-
-    fn as_i8_at(&self, idx: usize) -> Option<i8> {
-        if let DataType::Complex(vs) = self {
-            vs.get(idx)?.as_i8()
-        } else {
-            None
-        }
-    }
-
-    fn as_i16_at(&self, idx: usize) -> Option<i16> {
-        if let DataType::Complex(vs) = self {
-            vs.get(idx)?.as_i16()
-        } else {
-            None
-        }
-    }
-
-    fn as_i32_at(&self, idx: usize) -> Option<i32> {
-        if let DataType::Complex(vs) = self {
-            vs.get(idx)?.as_i32()
-        } else {
-            None
-        }
-    }
-
-    fn as_i64_at(&self, idx: usize) -> Option<i64> {
-        if let DataType::Complex(vs) = self {
-            vs.get(idx)?.as_i64()
-        } else {
-            None
-        }
-    }
-
-    fn as_u32_at(&self, idx: usize) -> Option<u32> {
-        if let DataType::Complex(vs) = self {
-            vs.get(idx)?.as_u32()
-        } else {
-            None
-        }
-    }
-
-    fn as_u64_at(&self, idx: usize) -> Option<u64> {
-        if let DataType::Complex(vs) = self {
-            vs.get(idx)?.as_u64()
-        } else {
-            None
-        }
-    }
-
-    fn as_usize_at(&self, idx: usize) -> Option<usize> {
-        if let DataType::Complex(vs) = self {
-            vs.get(idx)?.as_usize()
-        } else {
-            None
-        }
-    }
-
-    fn as_f32_at(&self, idx: usize) -> Option<f32> {
-        if let DataType::Complex(vs) = self {
-            vs.get(idx)?.as_f32()
-        } else {
-            None
-        }
-    }
-
-    fn as_f64_at(&self, idx: usize) -> Option<f64> {
-        if let DataType::Complex(vs) = self {
-            vs.get(idx)?.as_f64()
-        } else {
-            None
-        }
-    }
-
-    fn as_str_at(&self, idx: usize) -> Option<&str> {
-        if let DataType::Complex(vs) = self {
-            vs.get(idx)?.as_str()
-        } else {
-            None
-        }
-    }
 
     fn as_slice(&self) -> Option<&[DataType]> {
         if let DataType::Complex(vs) = self {
@@ -343,6 +176,12 @@ impl From<i8> for DataType {
 }
 impl From<i16> for DataType {
     fn from(v: i16) -> Self { DataType::I16(v) }
+}
+impl From<u8> for DataType {
+    fn from(v: u8) -> Self { DataType::U8(v) }
+}
+impl From<u16> for DataType {
+    fn from(v: u16) -> Self { DataType::U16(v) }
 }
 impl From<i32> for DataType {
     fn from(v: i32) -> Self { DataType::I32(v) }

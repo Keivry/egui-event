@@ -125,128 +125,6 @@ pub trait EventPayload: Send + Sync + private::Sealed {
     /// Returns `true` if this payload carries no data ([`DataType::None`]).
     fn is_none(&self) -> bool { false }
 
-    /// Returns the boolean value, or `None` if the payload is not [`DataType::Bool`].
-    #[deprecated(since = "0.2.0", note = "use `try_extract!(data, bool)` instead")]
-    fn as_bool(&self) -> Option<bool> { None }
-    /// Returns the `i8` value, or `None` if the payload is not [`DataType::I8`].
-    #[deprecated(since = "0.2.0", note = "use `try_extract!(data, i8)` instead")]
-    fn as_i8(&self) -> Option<i8> { None }
-    /// Returns the `i16` value, or `None` if the payload is not [`DataType::I16`].
-    #[deprecated(since = "0.2.0", note = "use `try_extract!(data, i16)` instead")]
-    fn as_i16(&self) -> Option<i16> { None }
-    /// Returns the `i32` value, or `None` if the payload is not [`DataType::I32`].
-    #[deprecated(since = "0.2.0", note = "use `try_extract!(data, i32)` instead")]
-    fn as_i32(&self) -> Option<i32> { None }
-    /// Returns the `i64` value, or `None` if the payload is not [`DataType::I64`].
-    #[deprecated(since = "0.2.0", note = "use `try_extract!(data, i64)` instead")]
-    fn as_i64(&self) -> Option<i64> { None }
-    /// Returns the `u32` value, or `None` if the payload is not [`DataType::U32`].
-    #[deprecated(since = "0.2.0", note = "use `try_extract!(data, u32)` instead")]
-    fn as_u32(&self) -> Option<u32> { None }
-    /// Returns the `u64` value, or `None` if the payload is not [`DataType::U64`].
-    #[deprecated(since = "0.2.0", note = "use `try_extract!(data, u64)` instead")]
-    fn as_u64(&self) -> Option<u64> { None }
-    /// Returns the `usize` value, or `None` if the payload is not [`DataType::Usize`].
-    #[deprecated(since = "0.2.0", note = "use `try_extract!(data, usize)` instead")]
-    fn as_usize(&self) -> Option<usize> { None }
-    /// Returns the `f32` value, or `None` if the payload is not [`DataType::F32`].
-    #[deprecated(since = "0.2.0", note = "use `try_extract!(data, f32)` instead")]
-    fn as_f32(&self) -> Option<f32> { None }
-    /// Returns the `f64` value, or `None` if the payload is not [`DataType::F64`].
-    #[deprecated(since = "0.2.0", note = "use `try_extract!(data, f64)` instead")]
-    fn as_f64(&self) -> Option<f64> { None }
-
-    /// Borrow the string payload.  Returns `None` if the payload is not a string.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `try_extract!(data, String)` or `try_extract!(data, str)` instead"
-    )]
-    fn as_str(&self) -> Option<&str> { None }
-
-    /// Clone and return the string payload.  Prefer [`as_str`](Self::as_str) to avoid allocating.
-    #[deprecated(since = "0.2.0", note = "use `try_extract!(data, String)` instead")]
-    fn as_string(&self) -> Option<String> {
-        #[allow(deprecated)]
-        self.as_str().map(|s| s.to_string())
-    }
-
-    /// Returns the boolean at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_slice()` and `try_extract!` on individual elements"
-    )]
-    fn as_bool_at(&self, _idx: usize) -> Option<bool> { None }
-    /// Returns the `i8` at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_slice()` and `try_extract!` on individual elements"
-    )]
-    fn as_i8_at(&self, _idx: usize) -> Option<i8> { None }
-    /// Returns the `i16` at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_slice()` and `try_extract!` on individual elements"
-    )]
-    fn as_i16_at(&self, _idx: usize) -> Option<i16> { None }
-    /// Returns the `i32` at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_pair()`, `data.as_triple()`, or `data.as_slice()` instead"
-    )]
-    fn as_i32_at(&self, _idx: usize) -> Option<i32> { None }
-    /// Returns the `i64` at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_pair()`, `data.as_triple()`, or `data.as_slice()` instead"
-    )]
-    fn as_i64_at(&self, _idx: usize) -> Option<i64> { None }
-    /// Returns the `u32` at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_pair()`, `data.as_triple()`, or `data.as_slice()` instead"
-    )]
-    fn as_u32_at(&self, _idx: usize) -> Option<u32> { None }
-    /// Returns the `u64` at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_pair()`, `data.as_triple()`, or `data.as_slice()` instead"
-    )]
-    fn as_u64_at(&self, _idx: usize) -> Option<u64> { None }
-    /// Returns the `usize` at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_pair()`, `data.as_triple()`, or `data.as_slice()` instead"
-    )]
-    fn as_usize_at(&self, _idx: usize) -> Option<usize> { None }
-    /// Returns the `f32` at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_pair()`, `data.as_triple()`, or `data.as_slice()` instead"
-    )]
-    fn as_f32_at(&self, _idx: usize) -> Option<f32> { None }
-    /// Returns the `f64` at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_pair()`, `data.as_triple()`, or `data.as_slice()` instead"
-    )]
-    fn as_f64_at(&self, _idx: usize) -> Option<f64> { None }
-    /// Borrow the string at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_pair()`, `data.as_triple()`, or `data.as_slice()` instead"
-    )]
-    fn as_str_at(&self, _idx: usize) -> Option<&str> { None }
-
-    /// Clone and return the string at `idx` inside a [`DataType::Complex`] payload.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `data.as_pair()`, `data.as_triple()`, or `data.as_slice()` instead"
-    )]
-    fn as_string_at(&self, idx: usize) -> Option<String> {
-        #[allow(deprecated)]
-        self.as_str_at(idx).map(|s| s.to_string())
-    }
-
     /// Access the elements of a [`DataType::Complex`] payload as a slice.
     /// Only [`DataType::Complex`] returns `Some`; all other variants return `None`.
     fn as_slice(&self) -> Option<&[DataType]> { None }
@@ -271,6 +149,7 @@ pub trait Event: Send + Sync + 'static {
 /// Implementing `Debug` is required to allow `Pipeline` and `Dispatcher`
 /// to be debuggable.
 pub trait Process: Send + Sync + std::fmt::Debug {
+    #[must_use]
     fn process(&self, source: Box<dyn Event>) -> Flow;
 }
 
@@ -280,7 +159,8 @@ pub trait Process: Send + Sync + std::fmt::Debug {
 /// uniformly for all [`DataType`] variants — primitives, strings, `Complex`,
 /// and `Custom` types — by delegating to [`EventPayload::as_any`].
 ///
-/// Returns `Option<&T>`.
+/// Returns `Option<&T>`.  For string payloads use `str` as the type to get
+/// `Option<&str>` directly without a `String` intermediate.
 ///
 /// # Examples
 ///
@@ -293,6 +173,10 @@ pub trait Process: Send + Sync + std::fmt::Debug {
 ///
 /// // Wrong type returns None — no panic
 /// assert_eq!(try_extract!(ev.data(), bool), None);
+///
+/// // String payload — use `str` to get &str directly
+/// let ev = BasicEvent::new(2, "hello");
+/// assert_eq!(try_extract!(ev.data(), str), Some("hello"));
 /// ```
 ///
 /// # Custom payloads
@@ -311,6 +195,9 @@ pub trait Process: Send + Sync + std::fmt::Debug {
 /// ```
 #[macro_export]
 macro_rules! try_extract {
+    ($data:expr, str) => {
+        $data.as_any().downcast_ref::<String>().map(|s| s.as_str())
+    };
     ($data:expr, $type:ty) => {
         $data.as_any().downcast_ref::<$type>()
     };

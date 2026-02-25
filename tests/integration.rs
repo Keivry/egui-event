@@ -1,46 +1,61 @@
 //! Integration tests for egui-event.
-#![allow(deprecated)] // tests intentionally exercise deprecated as_*() accessors
 
 use egui_event::{
+    basic_event::BasicEvent,
+    fn_process::FnProcess,
+    try_extract,
     DataType,
     Dispatcher,
     Event,
     EventPayload,
     Flow,
     Pipeline,
-    basic_event::BasicEvent,
-    fn_process::FnProcess,
 };
 
 // ── DataType ──────────────────────────────────────────────────────────────────
 
 #[test]
 fn data_type_primitives() {
-    assert_eq!(DataType::from(true).as_bool(), Some(true));
-    assert_eq!(DataType::from(42_i32).as_i32(), Some(42));
-    assert_eq!(DataType::from(99_i64).as_i64(), Some(99));
-    assert_eq!(DataType::from(7_usize).as_usize(), Some(7));
-    assert_eq!(DataType::from(1.5_f32).as_f32(), Some(1.5));
-    assert_eq!(DataType::from(2.5_f64).as_f64(), Some(2.5));
     assert_eq!(
-        DataType::from("hello").as_string(),
-        Some("hello".to_string())
+        try_extract!(DataType::from(true), bool).copied(),
+        Some(true)
+    );
+    assert_eq!(try_extract!(DataType::from(42_i32), i32).copied(), Some(42));
+    assert_eq!(try_extract!(DataType::from(99_i64), i64).copied(), Some(99));
+    assert_eq!(
+        try_extract!(DataType::from(7_usize), usize).copied(),
+        Some(7)
     );
     assert_eq!(
-        DataType::from(String::from("world")).as_string(),
-        Some("world".to_string())
+        try_extract!(DataType::from(1.5_f32), f32).copied(),
+        Some(1.5)
+    );
+    assert_eq!(
+        try_extract!(DataType::from(2.5_f64), f64).copied(),
+        Some(2.5)
+    );
+    assert_eq!(
+        try_extract!(DataType::from("hello"), String).map(|s| s.as_str()),
+        Some("hello")
+    );
+    assert_eq!(
+        try_extract!(DataType::from(String::from("world")), String).map(|s| s.as_str()),
+        Some("world")
     );
     // New integer types
-    assert_eq!(DataType::from(1_i8).as_i8(), Some(1));
-    assert_eq!(DataType::from(-2_i16).as_i16(), Some(-2));
-    assert_eq!(DataType::from(3_u32).as_u32(), Some(3));
-    assert_eq!(DataType::from(4_u64).as_u64(), Some(4));
+    assert_eq!(try_extract!(DataType::from(1_i8), i8).copied(), Some(1));
+    assert_eq!(try_extract!(DataType::from(-2_i16), i16).copied(), Some(-2));
+    assert_eq!(try_extract!(DataType::from(5_u8), u8).copied(), Some(5));
+    assert_eq!(try_extract!(DataType::from(6_u16), u16).copied(), Some(6));
+    assert_eq!(try_extract!(DataType::from(3_u32), u32).copied(), Some(3));
+    assert_eq!(try_extract!(DataType::from(4_u64), u64).copied(), Some(4));
 }
+
 
 #[test]
 fn data_type_wrong_variant_returns_none() {
-    assert_eq!(DataType::from(42_i32).as_bool(), None);
-    assert_eq!(DataType::from(true).as_i32(), None);
+    assert_eq!(try_extract!(DataType::from(42_i32), bool), None);
+    assert_eq!(try_extract!(DataType::from(true), i32), None);
 }
 
 #[test]
@@ -52,17 +67,22 @@ fn data_type_is_none() {
 #[test]
 fn data_type_complex_at() {
     let d: DataType = (10_i32, 20_i32).into();
-    assert_eq!(d.as_i32_at(0), Some(10));
-    assert_eq!(d.as_i32_at(1), Some(20));
-    assert_eq!(d.as_i32_at(2), None);
+    let slice = d.as_slice().unwrap();
+    assert_eq!(try_extract!(slice[0], i32).copied(), Some(10));
+    assert_eq!(try_extract!(slice[1], i32).copied(), Some(20));
+    assert!(slice.get(2).is_none());
 }
 
 #[test]
 fn data_type_complex_triple() {
     let d: DataType = (1_i32, 2_i64, "x").into();
-    assert_eq!(d.as_i32_at(0), Some(1));
-    assert_eq!(d.as_i64_at(1), Some(2));
-    assert_eq!(d.as_string_at(2), Some("x".to_string()));
+    let slice = d.as_slice().unwrap();
+    assert_eq!(try_extract!(slice[0], i32).copied(), Some(1));
+    assert_eq!(try_extract!(slice[1], i64).copied(), Some(2));
+    assert_eq!(
+        try_extract!(slice[2], String).map(|s| s.as_str()),
+        Some("x")
+    );
 }
 
 #[test]
@@ -80,7 +100,7 @@ fn data_type_custom_downcast() {
 fn data_type_clone() {
     let orig = DataType::from(123_i32);
     let cloned = orig.clone();
-    assert_eq!(cloned.as_i32(), Some(123));
+    assert_eq!(try_extract!(cloned, i32).copied(), Some(123));
 }
 
 // ── BasicEvent ────────────────────────────────────────────────────────────────
@@ -89,13 +109,16 @@ fn data_type_clone() {
 fn basic_event_id_and_data() {
     let ev = BasicEvent::new(42, 7_i32);
     assert_eq!(ev.id(), 42);
-    assert_eq!(ev.data().as_i32(), Some(7));
+    assert_eq!(try_extract!(ev.data(), i32).copied(), Some(7));
 }
 
 #[test]
 fn basic_event_payload_ref() {
     let ev = BasicEvent::new(1, "hi");
-    assert_eq!(ev.payload().as_string(), Some("hi".to_string()));
+    assert_eq!(
+        try_extract!(ev.payload(), String).map(|s| s.as_str()),
+        Some("hi")
+    );
 }
 
 // ── Pipeline ──────────────────────────────────────────────────────────────────
@@ -106,8 +129,8 @@ fn pipeline_pass_through() {
     p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
     let ev = BasicEvent::new(1, 0_i32);
     let out = p.run(Box::new(ev));
-    assert!(out.is_some());
-    assert_eq!(out.unwrap().data().as_i32(), Some(0));
+    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    assert_eq!(try_extract!(out.data(), i32).copied(), Some(0));
 }
 
 #[test]
@@ -115,12 +138,13 @@ fn pipeline_transform() {
     let mut p = Pipeline::new();
     // Stage: add 10 to i32 payload
     p.add_stage(Box::new(FnProcess::new(|ev| {
-        let val = ev.data().as_i32().unwrap_or(0);
+        let val = try_extract!(ev.data(), i32).copied().unwrap_or(0);
         Flow::Continue(Box::new(BasicEvent::new(ev.id(), val + 10)))
     })));
 
     let out = p.run(Box::new(BasicEvent::new(1, 5_i32)));
-    assert_eq!(out.unwrap().data().as_i32(), Some(15));
+    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    assert_eq!(try_extract!(out.data(), i32).copied(), Some(15));
 }
 
 #[test]
@@ -135,7 +159,8 @@ fn pipeline_break_stops_early() {
     })));
 
     let out = p.run(Box::new(BasicEvent::new(1, 0_i32)));
-    assert_eq!(out.unwrap().data().as_i32(), Some(99));
+    let Flow::Break(out) = out else { panic!("expected Break") };
+    assert_eq!(try_extract!(out.data(), i32).copied(), Some(99));
 }
 
 #[test]
@@ -143,14 +168,15 @@ fn pipeline_drop_returns_none() {
     let mut p = Pipeline::new();
     p.add_stage(Box::new(FnProcess::new(|_ev| Flow::Drop)));
     let out = p.run(Box::new(BasicEvent::new(1, 0_i32)));
-    assert!(out.is_none());
+    assert!(matches!(out, Flow::Drop));
 }
 
 #[test]
 fn pipeline_empty_passes_through() {
     let p = Pipeline::new();
     let out = p.run(Box::new(BasicEvent::new(5, 3_i32)));
-    assert_eq!(out.unwrap().data().as_i32(), Some(3));
+    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    assert_eq!(try_extract!(out.data(), i32).copied(), Some(3));
 }
 
 #[test]
@@ -158,20 +184,20 @@ fn pipeline_multiple_stages_in_order() {
     let mut p = Pipeline::new();
     // stage 1: multiply by 2
     p.add_stage(Box::new(FnProcess::new(|ev| {
-        let v = ev.data().as_i32().unwrap_or(0);
+        let v = try_extract!(ev.data(), i32).copied().unwrap_or(0);
         Flow::Continue(Box::new(BasicEvent::new(ev.id(), v * 2)))
     })));
     // stage 2: add 1
     p.add_stage(Box::new(FnProcess::new(|ev| {
-        let v = ev.data().as_i32().unwrap_or(0);
+        let v = try_extract!(ev.data(), i32).copied().unwrap_or(0);
         Flow::Continue(Box::new(BasicEvent::new(ev.id(), v + 1)))
     })));
 
     // 3 * 2 + 1 = 7
     let out = p.run(Box::new(BasicEvent::new(1, 3_i32)));
-    assert_eq!(out.unwrap().data().as_i32(), Some(7));
+    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    assert_eq!(try_extract!(out.data(), i32).copied(), Some(7));
 }
-
 // ── Dispatcher (sync) ─────────────────────────────────────────────────────────
 
 const EV_ADD: u64 = 1;
@@ -180,7 +206,7 @@ const EV_OUT: u64 = 2;
 fn make_add_pipeline() -> Pipeline {
     let mut p = Pipeline::new();
     p.add_stage(Box::new(FnProcess::new(|ev| {
-        let v = ev.data().as_i32().unwrap_or(0);
+        let v = try_extract!(ev.data(), i32).copied().unwrap_or(0);
         Flow::Continue(Box::new(BasicEvent::new(EV_OUT, v + 10)))
     })));
     p
@@ -195,7 +221,7 @@ fn dispatcher_sync_run_produces() {
     let prods = d.take_productions();
     assert_eq!(prods.len(), 1);
     assert_eq!(prods[0].id(), EV_OUT);
-    assert_eq!(prods[0].data().as_i32(), Some(15));
+    assert_eq!(try_extract!(prods[0].data(), i32).copied(), Some(15));
 }
 
 #[test]
@@ -226,7 +252,10 @@ fn dispatcher_multiple_events_multiple_productions() {
     d.run();
     let prods = d.take_productions();
     assert_eq!(prods.len(), 3);
-    let values: Vec<i32> = prods.iter().map(|e| e.data().as_i32().unwrap()).collect();
+    let values: Vec<i32> = prods
+        .iter()
+        .map(|e| try_extract!(e.data(), i32).copied().unwrap())
+        .collect();
     assert_eq!(values, vec![11, 12, 13]);
 }
 
@@ -261,7 +290,7 @@ fn dispatcher_emit_sync_immediate() {
     // No need to call run() – production should already be present
     let prods = d.take_productions();
     assert_eq!(prods.len(), 1);
-    assert_eq!(prods[0].data().as_i32(), Some(10));
+    assert_eq!(try_extract!(prods[0].data(), i32).copied(), Some(10));
 }
 
 // ── Dispatcher (async) ────────────────────────────────────────────────────────
@@ -274,7 +303,7 @@ fn dispatcher_async_produces_after_poll() {
     let mut p = Pipeline::new();
     p.add_stage(Box::new(FnProcess::new(|ev| {
         thread::sleep(Duration::from_millis(20)); // simulate work
-        let v = ev.data().as_i32().unwrap_or(0);
+        let v = try_extract!(ev.data(), i32).copied().unwrap_or(0);
         Flow::Continue(Box::new(BasicEvent::new(EV_OUT, v + 1)))
     })));
     d.register(EV_ADD, p);
@@ -282,8 +311,6 @@ fn dispatcher_async_produces_after_poll() {
     d.emit_async(Box::new(BasicEvent::new(EV_ADD, 41_i32)));
 
     // Accumulate results until one arrives (max 500 ms).
-    // Unlike the old approach we do NOT call take_productions() inside the loop
-    // — we only poll so that results accumulate, then take once at the end.
     let deadline = std::time::Instant::now() + Duration::from_millis(500);
     loop {
         d.poll_productions();
@@ -298,7 +325,7 @@ fn dispatcher_async_produces_after_poll() {
     }
     let prods = d.take_productions();
     assert_eq!(prods.len(), 1);
-    assert_eq!(prods[0].data().as_i32(), Some(42));
+    assert_eq!(try_extract!(prods[0].data(), i32).copied(), Some(42));
 }
 
 // ── try_extract! macro
@@ -367,21 +394,22 @@ fn nested_pipeline_as_stage() {
     // Inner pipeline: multiply by 3
     let mut inner = Pipeline::new();
     inner.add_stage(Box::new(FnProcess::new(|ev| {
-        let v = ev.data().as_i32().unwrap_or(0);
+        let v = try_extract!(ev.data(), i32).copied().unwrap_or(0);
         Flow::Continue(Box::new(BasicEvent::new(ev.id(), v * 3)))
     })));
 
     // Outer pipeline: add 1, then run inner pipeline
     let mut outer = Pipeline::new();
     outer.add_stage(Box::new(FnProcess::new(|ev| {
-        let v = ev.data().as_i32().unwrap_or(0);
+        let v = try_extract!(ev.data(), i32).copied().unwrap_or(0);
         Flow::Continue(Box::new(BasicEvent::new(ev.id(), v + 1)))
     })));
     outer.add_stage(Box::new(inner));
 
     // (2 + 1) * 3 = 9
     let out = outer.run(Box::new(BasicEvent::new(1, 2_i32)));
-    assert_eq!(out.unwrap().data().as_i32(), Some(9));
+    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    assert_eq!(try_extract!(out.data(), i32).copied(), Some(9));
 }
 
 // ── Pipeline::remove_stage / clear_stages ───────────────────────────────────
@@ -416,7 +444,8 @@ fn pipeline_clear_stages() {
     assert_eq!(p.stage_count(), 0);
     // After clear the pipeline runs as a pass-through (no stages).
     let out = p.run(Box::new(BasicEvent::new(1, 7_i32)));
-    assert_eq!(out.unwrap().data().as_i32(), Some(7));
+    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    assert_eq!(try_extract!(out.data(), i32).copied(), Some(7));
 }
 
 // ── Dispatcher::has_pipeline / registered_ids ───────────────────────────────

@@ -102,16 +102,27 @@ fn derive_enum_explicit_id_overrides_hash() {
 
 #[test]
 fn derive_enum_data_returns_self_via_any() {
+    // All variants: data() returns &self (the enum), not the inner field.
     let ev = UiAction::ButtonClicked("x".to_string());
     let got = ev.data().as_any().downcast_ref::<UiAction>();
     assert_eq!(got, Some(&ev));
 }
 
 #[test]
-fn derive_enum_try_extract_works() {
+fn derive_enum_data_unit_variant_is_self() {
+    // Unit variants: data() returns &self (the enum), not &().
+    let ev = UiAction::AdminReset;
+    let got = egui_event::try_extract!(ev.data(), UiAction);
+    assert!(matches!(got, Some(UiAction::AdminReset)));
+}
+
+#[test]
+fn derive_enum_data_single_field_returns_enum() {
+    // Single-field variant: data() returns &UiAction (whole enum), not &f32.
+    // EventPayload is sealed; inner types like f32 cannot implement it.
     let ev = UiAction::SliderMoved(1.0);
     let got = egui_event::try_extract!(ev.data(), UiAction);
-    assert_eq!(got, Some(&ev));
+    assert!(matches!(got, Some(UiAction::SliderMoved(_))));
 }
 
 // ── Send + Sync bounds ──────────────────────────────────────────────────────────────────────────

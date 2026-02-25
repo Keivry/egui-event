@@ -1,17 +1,5 @@
 use crate::{Event, Flow, Process};
 
-/// Internal result of running a pipeline, preserving the distinction between
-/// a stage returning [`Flow::Break`] and a pipeline that ran to completion.
-enum RunResult {
-    /// All stages returned `Continue`; this is the final event.
-    Completed(Box<dyn Event>),
-    /// A stage returned `Break`; the event should be emitted as a production
-    /// and propagated upward through any enclosing pipelines.
-    Broken(Box<dyn Event>),
-    /// A stage returned `Drop`; no production.
-    Dropped,
-}
-
 /// A sequential chain of [`Process`] stages.
 ///
 /// Events flow through stages in insertion order.  Each stage returns a
@@ -50,41 +38,46 @@ impl Pipeline {
     /// Returns the number of stages in this pipeline.
     pub fn stage_count(&self) -> usize { self.stages.len() }
 
-    /// Run the pipeline to completion, returning the final event or `None` if
-    /// it was dropped by a stage.
+    /// Run the pipeline, returning the [`Flow`] produced by the last deciding stage.
     ///
-    /// Note: both a normal completion and a [`Flow::Break`] return `Some`.  Use
-    /// this method when you only need the produced event and do not care whether
-    /// a stage broke early.
+    /// * [`Flow::Continue`] — all stages passed the event through; the inner event is the final production.
+    /// * [`Flow::Break`]    — a stage stopped the pipeline early; the inner event is the production.
+    /// * [`Flow::Drop`]     — a stage discarded the event; no production.
+    ///
+    /// Both `Continue` and `Break` carry a production.  Callers that only need the
+    /// event and do not care which variant fired can match both arms together:
+    ///
+    /// ```rust
+    /// use egui_event::{Flow, Pipeline, basic_event::BasicEvent, fn_process::FnProcess};
+    ///
+    /// let mut p = Pipeline::new();
+    /// p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
+    ///
+    /// match p.run(Box::new(BasicEvent::new(1, 0_i32))) {
+///     Flow::Continue(ev) | Flow::Break(ev) => { /* use ev */ }
+///     Flow::Drop => {}
+///     _ => {}
+/// }
+    /// ```
     #[must_use]
-    pub fn run(&self, source: Box<dyn Event>) -> Option<Box<dyn Event>> {
-        match self.run_inner(source) {
-            RunResult::Completed(ev) | RunResult::Broken(ev) => Some(ev),
-            RunResult::Dropped => None,
-        }
-    }
-
-    fn run_inner(&self, source: Box<dyn Event>) -> RunResult {
+    pub fn run(&self, source: Box<dyn Event>) -> Flow {
         let mut current = source;
         for stage in &self.stages {
             match stage.process(current) {
                 Flow::Continue(next) => current = next,
-                Flow::Break(final_ev) => return RunResult::Broken(final_ev),
-                Flow::Drop => return RunResult::Dropped,
+                Flow::Break(ev) => return Flow::Break(ev),
+                Flow::Drop => return Flow::Drop,
             }
         }
-        RunResult::Completed(current)
+        Flow::Continue(current)
     }
 }
 
 impl Process for Pipeline {
-    /// When used as a nested stage, [`Flow::Break`] from an inner stage propagates
-    /// outward as [`Flow::Break`] so the enclosing pipeline also stops immediately.
+    /// When used as a nested stage, the inner pipeline's result propagates
+    /// outward unchanged: `Continue` passes the event on, `Break` stops the
+    /// enclosing pipeline immediately, `Drop` discards the event.
     fn process(&self, source: Box<dyn Event>) -> Flow {
-        match self.run_inner(source) {
-            RunResult::Completed(ev) => Flow::Continue(ev),
-            RunResult::Broken(ev) => Flow::Break(ev),
-            RunResult::Dropped => Flow::Drop,
-        }
+        self.run(source)
     }
 }

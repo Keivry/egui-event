@@ -2,7 +2,7 @@ use {
     proc_macro::TokenStream,
     proc_macro2::TokenStream as TokenStream2,
     quote::quote,
-    syn::{Data, DeriveInput, GenericParam, LitInt, parse_macro_input},
+    syn::{parse_macro_input, Data, DeriveInput, Fields, GenericParam, LitInt},
 };
 
 // ── FNV-1a hash ──────────────────────────────────────────────────────────────────────────────
@@ -50,8 +50,7 @@ fn parse_event_id_attr(
 /// Derive the `egui_event::Event` trait for a struct or enum.
 ///
 /// Also implements `egui_event::EventPayload` and `egui_event::private::Sealed`
-/// for the type so that `data()` can return `self` as a `&dyn EventPayload`
-/// with zero allocation.
+/// for the type so that `data()` can return a `&dyn EventPayload` with zero allocation.
 ///
 /// # Generics
 ///
@@ -70,11 +69,26 @@ fn parse_event_id_attr(
 ///    * `"TypeName"` for structs.
 ///    * `"TypeName::VariantName"` for enum variants.
 ///
+/// # `data()` behaviour — structs vs enums
+///
+/// **Struct**: `data()` returns `self as &dyn EventPayload`.
+/// Downcast with `try_extract!(ev.data(), MyStruct)`.
+///
+/// **Enum**: `data()` returns `self as &dyn EventPayload` for all variants.
+/// Downcast with `try_extract!(ev.data(), MyEnum)` and match on the variant.
+///
+/// | Variant form | `data()` returns | How to read |
+/// |---|---|---|
+/// | `Variant(T)` — single field | `self as &dyn EventPayload` | `try_extract!(ev.data(), MyEnum)` |
+/// | `Variant(A, B, …)` — multiple fields | `self as &dyn EventPayload` | `try_extract!(ev.data(), MyEnum)` |
+/// | `Variant { x: A, … }` — named fields | `self as &dyn EventPayload` | `try_extract!(ev.data(), MyEnum)` |
+/// | `Variant` — unit | `self as &dyn EventPayload` | `try_extract!(ev.data(), MyEnum)` |
+///
+/// All variants return `&self` so you can always match the enum directly:
+///
 /// # Requirements
 ///
 /// * The type must implement `Send` and `Sync`.
-/// * `data()` returns `self as &dyn EventPayload` — no heap allocation. Downcast with
-///   `try_extract!(ev.data(), MyType)`.
 ///
 /// # Examples
 ///
@@ -88,9 +102,9 @@ fn parse_event_id_attr(
 ///
 /// #[derive(Clone, Debug, Event)]
 /// pub enum UiAction {
-///     ButtonClicked(String),
+///     ButtonClicked(String), // try_extract!(ev.data(), UiAction)
 ///     #[event_id(999)]
-///     AdminReset,
+///     AdminReset, // try_extract!(ev.data(), UiAction)
 /// }
 ///
 /// // Generic structs are supported:
@@ -157,7 +171,8 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
         }
 
         Data::Enum(data_enum) => {
-            let arms: Result<Vec<TokenStream2>, syn::Error> = data_enum
+            // Build per-variant arms for id() and data().
+            let id_arms: Result<Vec<TokenStream2>, syn::Error> = data_enum
                 .variants
                 .iter()
                 .map(|v| {
@@ -170,10 +185,40 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
                 })
                 .collect();
 
-            let arms = match arms {
+            let id_arms = match id_arms {
                 Ok(v) => v,
                 Err(e) => return e.to_compile_error().into(),
             };
+
+            // data() arms — all variants return `self as &dyn EventPayload`.
+            //
+            // Returning the inner field directly is impossible because EventPayload
+            // is a sealed trait: only DataType and #[derive(Event)] types implement
+            // it. Inner field types (String, f32, etc.) do not, so casting
+            // `&field as &dyn EventPayload` would fail to compile.
+            //
+            // Callers downcast with try_extract!(ev.data(), MyEnum) and match.
+            let data_arms: Vec<TokenStream2> = data_enum
+                .variants
+                .iter()
+                .map(|v| {
+                    let v_ident = &v.ident;
+                    match &v.fields {
+                        Fields::Unit => quote! {
+                            Self::#v_ident => self as &dyn ::egui_event::EventPayload,
+                        },
+                        Fields::Unnamed(fu) if fu.unnamed.len() == 1 => quote! {
+                            Self::#v_ident(..) => self as &dyn ::egui_event::EventPayload,
+                        },
+                        Fields::Unnamed(_) => quote! {
+                            Self::#v_ident(..) => self as &dyn ::egui_event::EventPayload,
+                        },
+                        Fields::Named(_) => quote! {
+                            Self::#v_ident { .. } => self as &dyn ::egui_event::EventPayload,
+                        },
+                    }
+                })
+                .collect();
 
             quote! {
                 impl #impl_generics ::egui_event::private::Sealed
@@ -190,10 +235,15 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
                 {
                     fn id(&self) -> ::egui_event::EventId {
                         match self {
-                            #(#arms),*
+                            #(#id_arms),*
                         }
                     }
-                    fn data(&self) -> &dyn ::egui_event::EventPayload { self }
+
+                    fn data(&self) -> &dyn ::egui_event::EventPayload {
+                        match self {
+                            #(#data_arms)*
+                        }
+                    }
                 }
             }
         }
