@@ -1,0 +1,19 @@
+[workspace]
+members = [".", "egui-event-macros"]
+
+[package]
+name = "egui-event"
+version = "0.1.0"
+edition = "2024"
+description = "Event-driven pipeline framework for egui applications"
+license = "MIT"
+
+[dependencies]
+egui-event-macros = { path = "egui-event-macros", optional = true }
+rayon = "1"
+
+[dev-dependencies]
+egui-event-macros = { path = "egui-event-macros" }
+
+[features]
+macros = ["egui-event-macros"]
