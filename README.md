@@ -56,6 +56,29 @@ pub enum UiAction {
 }
 ```
 
+The macro generates **compile-time associated constants** so you never need a
+separate `const` block:
+
+```rust,ignore
+// Struct: single constant
+dispatcher.register(LoginEvent::EVENT_ID, pipeline);
+
+// Enum: one constant per variant (CamelCase → SCREAMING_SNAKE_CASE + _ID)
+dispatcher.register(UiAction::BUTTON_CLICKED_ID, p1);
+dispatcher.register(UiAction::SLIDER_MOVED_ID,   p2);
+dispatcher.register(UiAction::ADMIN_RESET_ID,    p3);
+
+// Match productions without magic numbers:
+for ev in dispatcher.take_productions() {
+    match ev.id() {
+        LoginEvent::EVENT_ID          => { /* ... */ }
+        UiAction::BUTTON_CLICKED_ID   => { /* ... */ }
+        UiAction::SLIDER_MOVED_ID     => { /* ... */ }
+        _ => {}
+    }
+}
+```
+
 ### `DataType`
 
 Typed payload enum.  Supports primitive scalars, composite values, and

@@ -193,3 +193,58 @@ fn derive_non_clone_struct_compiles_and_works() {
         7
     );
 }
+
+// ── Associated constants (EVENT_ID / variant *_ID) ───────────────────────────────────────────
+
+#[test]
+fn derive_struct_event_id_const_matches_instance() {
+    // EVENT_ID must equal the value returned by id() on any instance.
+    let ev = LoginEvent { username: "dave".to_string() };
+    assert_eq!(LoginEvent::EVENT_ID, ev.id());
+}
+
+#[test]
+fn derive_struct_explicit_event_id_const() {
+    // Explicit #[event_id(1234)] must be reflected in the associated constant.
+    assert_eq!(ExplicitIdEvent::EVENT_ID, 1234);
+    assert_eq!(ExplicitIdEvent::EVENT_ID, ExplicitIdEvent.id());
+}
+
+#[test]
+fn derive_enum_variant_consts_match_instance_ids() {
+    // Each VARIANT_ID const must equal the id() of an instance of that variant.
+    assert_eq!(UiAction::BUTTON_CLICKED_ID, UiAction::ButtonClicked("x".to_string()).id());
+    assert_eq!(UiAction::SLIDER_MOVED_ID,   UiAction::SliderMoved(0.0).id());
+    assert_eq!(UiAction::ADMIN_RESET_ID,    UiAction::AdminReset.id());
+}
+
+#[test]
+fn derive_enum_explicit_id_in_const() {
+    // Explicit #[event_id(999)] on AdminReset must appear in the associated constant.
+    assert_eq!(UiAction::ADMIN_RESET_ID, 999);
+}
+
+#[test]
+fn derive_enum_event_id_is_first_variant() {
+    // EVENT_ID is the ID of the first variant (ButtonClicked).
+    assert_eq!(UiAction::EVENT_ID, UiAction::BUTTON_CLICKED_ID);
+}
+
+#[test]
+fn derive_enum_consts_are_distinct() {
+    // All three variant constants must be different values.
+    assert_ne!(UiAction::BUTTON_CLICKED_ID, UiAction::SLIDER_MOVED_ID);
+    assert_ne!(UiAction::SLIDER_MOVED_ID,   UiAction::ADMIN_RESET_ID);
+    assert_ne!(UiAction::BUTTON_CLICKED_ID, UiAction::ADMIN_RESET_ID);
+}
+
+#[test]
+fn derive_struct_const_usable_in_match() {
+    // Demonstrate the idiomatic usage: register / match without manual `const`.
+    let id: EventId = LoginEvent { username: String::new() }.id();
+    let matched = match id {
+        LoginEvent::EVENT_ID => true,
+        _ => false,
+    };
+    assert!(matched);
+}
