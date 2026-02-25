@@ -1,7 +1,9 @@
 //! Tests for the `#[derive(Event)]` proc-macro.
 
-use egui_event::{Event, EventId};
-use egui_event_macros::Event;
+use {
+    egui_event::{Event, EventId},
+    egui_event_macros::Event,
+};
 
 // ── Struct derive ──────────────────────────────────────────────────────────────────────────────
 
@@ -12,7 +14,9 @@ struct LoginEvent {
 
 #[test]
 fn derive_struct_has_stable_id() {
-    let ev = LoginEvent { username: "alice".to_string() };
+    let ev = LoginEvent {
+        username: "alice".to_string(),
+    };
     // FNV-1a of "LoginEvent" — must be stable across compilations.
     let expected_id: EventId = {
         const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -29,7 +33,9 @@ fn derive_struct_has_stable_id() {
 
 #[test]
 fn derive_struct_data_returns_self_via_any() {
-    let ev = LoginEvent { username: "bob".to_string() };
+    let ev = LoginEvent {
+        username: "bob".to_string(),
+    };
     // data() returns &dyn EventPayload; as_any() must downcast to LoginEvent.
     let extracted = ev.data().as_any().downcast_ref::<LoginEvent>();
     assert_eq!(extracted, Some(&ev));
@@ -37,7 +43,9 @@ fn derive_struct_data_returns_self_via_any() {
 
 #[test]
 fn derive_struct_try_extract_works() {
-    let ev = LoginEvent { username: "carol".to_string() };
+    let ev = LoginEvent {
+        username: "carol".to_string(),
+    };
     let got = egui_event::try_extract!(ev.data(), LoginEvent);
     assert_eq!(got, Some(&ev));
 }
@@ -165,5 +173,12 @@ fn derive_non_clone_struct_compiles_and_works() {
     // Must be Event, Send, Sync — but NOT required to be Clone
     fn assert_event<E: egui_event::Event + Send + Sync>() {}
     assert_event::<NonCloneEvent>();
-    assert_eq!(ev.data().as_any().downcast_ref::<NonCloneEvent>().unwrap().value, 7);
+    assert_eq!(
+        ev.data()
+            .as_any()
+            .downcast_ref::<NonCloneEvent>()
+            .unwrap()
+            .value,
+        7
+    );
 }

@@ -6,7 +6,7 @@ use crate::{Event, Flow, Process};
 ///
 /// # Example
 /// ```rust
-/// use egui_event::{basic_event::BasicEvent, fn_process::FnProcess, Flow, Pipeline};
+/// use egui_event::{Flow, Pipeline, basic_event::BasicEvent, fn_process::FnProcess};
 ///
 /// let mut pipeline = Pipeline::new();
 /// pipeline.add_stage(Box::new(FnProcess::new(|ev| {

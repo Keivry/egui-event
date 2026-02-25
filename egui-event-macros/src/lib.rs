@@ -2,7 +2,7 @@ use {
     proc_macro::TokenStream,
     proc_macro2::TokenStream as TokenStream2,
     quote::quote,
-    syn::{parse_macro_input, Data, DeriveInput, GenericParam, LitInt},
+    syn::{Data, DeriveInput, GenericParam, LitInt, parse_macro_input},
 };
 
 // ── FNV-1a hash ──────────────────────────────────────────────────────────────────────────────

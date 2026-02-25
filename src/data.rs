@@ -1,5 +1,5 @@
 use {
-    crate::{private, EventPayload},
+    crate::{EventPayload, private},
     std::{any::Any, sync::Arc},
 };
 
@@ -41,8 +41,80 @@ pub enum DataType {
 impl DataType {
     /// Wrap any `Send + Sync + 'static` value as a [`DataType::Custom`].
     pub fn custom<T: Any + Send + Sync>(val: T) -> Self { DataType::Custom(Arc::new(val)) }
+
+    /// Destructure a 2-element [`DataType::Complex`] payload.
+    ///
+    /// Returns `Some((&A, &B))` when the payload is `Complex` with exactly two
+    /// elements whose types match `A` and `B`; `None` otherwise.
+    ///
+    /// # Example
+    /// ```rust
+    /// use egui_event::DataType;
+    ///
+    /// let pair: DataType = (1_i32, 2_i64).into();
+    /// let (x, y) = pair.as_pair::<i32, i64>().unwrap();
+    /// assert_eq!(*x, 1);
+    /// assert_eq!(*y, 2);
+    /// ```
+    pub fn as_pair<A: 'static, B: 'static>(&self) -> Option<(&A, &B)> {
+        if let DataType::Complex(vs) = self
+            && vs.len() == 2
+        {
+            let a = vs[0].as_any().downcast_ref::<A>()?;
+            let b = vs[1].as_any().downcast_ref::<B>()?;
+            return Some((a, b));
+        }
+        None
+    }
+
+    /// Destructure a 3-element [`DataType::Complex`] payload.
+    ///
+    /// Returns `Some((&A, &B, &C))` when the payload is `Complex` with exactly
+    /// three elements whose types match `A`, `B`, and `C`; `None` otherwise.
+    ///
+    /// # Example
+    /// ```rust
+    /// use egui_event::DataType;
+    ///
+    /// let triple: DataType = (1_i32, 2_i64, "hi").into();
+    /// let (x, y, z) = triple.as_triple::<i32, i64, String>().unwrap();
+    /// assert_eq!(*x, 1);
+    /// assert_eq!(*y, 2);
+    /// assert_eq!(z, "hi");
+    /// ```
+    pub fn as_triple<A: 'static, B: 'static, C: 'static>(&self) -> Option<(&A, &B, &C)> {
+        if let DataType::Complex(vs) = self
+            && vs.len() == 3
+        {
+            let a = vs[0].as_any().downcast_ref::<A>()?;
+            let b = vs[1].as_any().downcast_ref::<B>()?;
+            let c = vs[2].as_any().downcast_ref::<C>()?;
+            return Some((a, b, c));
+        }
+        None
+    }
+
+    /// Destructure a 4-element [`DataType::Complex`] payload.
+    ///
+    /// Returns `Some((&A, &B, &C, &D))` when the payload is `Complex` with exactly
+    /// four elements whose types match; `None` otherwise.
+    pub fn as_quad<A: 'static, B: 'static, C: 'static, D: 'static>(
+        &self,
+    ) -> Option<(&A, &B, &C, &D)> {
+        if let DataType::Complex(vs) = self
+            && vs.len() == 4
+        {
+            let a = vs[0].as_any().downcast_ref::<A>()?;
+            let b = vs[1].as_any().downcast_ref::<B>()?;
+            let c = vs[2].as_any().downcast_ref::<C>()?;
+            let d = vs[3].as_any().downcast_ref::<D>()?;
+            return Some((a, b, c, d));
+        }
+        None
+    }
 }
 
+#[allow(deprecated)]
 impl EventPayload for DataType {
     /// Returns a reference to the inner value for downcasting.
     ///
@@ -51,9 +123,8 @@ impl EventPayload for DataType {
     /// * `Complex` — returns a reference to the `Vec<DataType>`.
     /// * `None`    — returns `&()` so `try_extract!(data, ())` can be used to test for a no-data
     ///   payload without false-positive matches on `DataType` itself.
-    /// * `Str(s)`  — returns `&String` (not `&str`).  Use [`EventPayload::as_str`] for a `&str`
-    ///   borrow; note that `try_extract!(data, str)` will **not** work — use
-    ///   `try_extract!(data, String)` instead, or call `as_str()` directly.
+    /// * `Str(s)`  — returns `&String` (not `&str`).  Use `try_extract!(data, String)` to downcast;
+    ///   `try_extract!(data, str)` will **not** work.
     fn as_any(&self) -> &dyn Any {
         match self {
             DataType::Custom(v) => v.as_ref(),

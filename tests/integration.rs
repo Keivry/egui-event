@@ -1,14 +1,15 @@
 //! Integration tests for egui-event.
+#![allow(deprecated)] // tests intentionally exercise deprecated as_*() accessors
 
 use egui_event::{
-    basic_event::BasicEvent,
-    fn_process::FnProcess,
     DataType,
     Dispatcher,
     Event,
     EventPayload,
     Flow,
     Pipeline,
+    basic_event::BasicEvent,
+    fn_process::FnProcess,
 };
 
 // ── DataType ──────────────────────────────────────────────────────────────────

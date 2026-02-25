@@ -3,7 +3,7 @@ members = [".", "egui-event-macros"]
 
 [package]
 name = "egui-event"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Event-driven pipeline framework for egui applications"
 license = "MIT"
@@ -11,9 +11,16 @@ license = "MIT"
 [dependencies]
 egui-event-macros = { path = "egui-event-macros", optional = true }
 rayon = "1"
+egui = { version = "0.33", default-features = false, optional = true }
 
 [dev-dependencies]
 egui-event-macros = { path = "egui-event-macros" }
+criterion = { version = "0.8", features = ["html_reports"] }
 
 [features]
 macros = ["egui-event-macros"]
+egui = ["dep:egui"]
+
+[[bench]]
+name = "dispatch"
+harness = false
