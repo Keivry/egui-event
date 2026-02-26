@@ -18,17 +18,17 @@
 //! cargo run --example 12_app_dispatcher
 //! ```
 
-use egui_event::{
-    AppDispatcher,
-    AppPipeline,
-    AppProcess,
-    Event,
-    Flow,
-    Pipeline,
-    app_process::FnAppProcess,
-    basic_event::BasicEvent,
-    fn_process::FnProcess,
-    try_extract,
+use {
+    egui_event::{
+        AppDispatcher,
+        AppPipeline,
+        Flow,
+        Pipeline,
+        basic_event::BasicEvent,
+        fn_process::FnProcess,
+        try_extract,
+    },
+    egui_event_macros::AppProcess,
 };
 
 // ── Event IDs ─────────────────────────────────────────────────────────────────
@@ -48,43 +48,55 @@ struct TaskApp {
 
 // ── Named AppProcess stages ───────────────────────────────────────────────────
 
-/// Trims whitespace from the event's string payload, then appends it as a new task.
-#[derive(Debug)]
-struct SanitizeAndAddStage;
-
-impl AppProcess<TaskApp> for SanitizeAndAddStage {
-    fn process(&self, app: &mut TaskApp, source: Box<dyn Event>) -> Flow {
-        let trimmed = try_extract!(source.data(), str).unwrap_or("").trim().to_owned();
+/// All app-aware stages for the task manager, expressed as a single enum.
+///
+/// - `SanitizeAndAdd` — trims whitespace then appends the task.
+/// - `AddTask`        — appends a pre-sanitised task directly.
+/// - `CompleteTask`   — marks a task completed by index, then passes on for audit.
+/// - `AuditComplete`  — prints an audit line after a task is marked complete.
+#[derive(Debug, AppProcess)]
+#[app_process(TaskApp)]
+enum TaskStages {
+    /// Trims whitespace from the event's string payload, then appends it as a new task.
+    #[process(|app: &mut TaskApp, ev| {
+        let trimmed = try_extract!(ev.data(), str)
+            .unwrap_or("")
+            .trim()
+            .to_owned();
         app.tasks.push(trimmed);
         Flow::Drop // consumed by app state — no production needed
-    }
-}
+    })]
+    SanitizeAndAdd,
 
-/// Appends the event's string payload as a new task.
-#[derive(Debug)]
-struct AddTaskStage;
-
-impl AppProcess<TaskApp> for AddTaskStage {
-    fn process(&self, app: &mut TaskApp, source: Box<dyn Event>) -> Flow {
-        let name = try_extract!(source.data(), str).unwrap_or("").to_owned();
+    /// Appends the event's string payload as a new task.
+    #[process(|app: &mut TaskApp, ev| {
+        let name = try_extract!(ev.data(), str).unwrap_or("").to_owned();
         app.tasks.push(name);
         Flow::Drop // consumed by app state — no production needed
-    }
-}
+    })]
+    AddTask,
 
-/// Marks the task at the given index as completed.
-#[derive(Debug)]
-struct CompleteTaskStage;
-
-impl AppProcess<TaskApp> for CompleteTaskStage {
-    fn process(&self, app: &mut TaskApp, source: Box<dyn Event>) -> Flow {
-        if let Some(&idx) = try_extract!(source.data(), usize)
+    /// Marks the task at the given index as completed.
+    #[process(|app: &mut TaskApp, ev| {
+        if let Some(&idx) = try_extract!(ev.data(), usize)
             && idx < app.tasks.len()
         {
             app.completed.push(idx);
         }
-        Flow::Continue(source) // pass on for audit log stage
-    }
+        Flow::Continue(ev) // pass on for audit log stage
+    })]
+    CompleteTask,
+
+    /// Prints an audit line for the completed task.
+    #[process(|app: &mut TaskApp, ev| {
+        if let Some(&idx) = try_extract!(ev.data(), usize)
+            && idx < app.tasks.len()
+        {
+            println!("[audit] completed: '{}'", app.tasks[idx]);
+        }
+        Flow::Drop // audit log written — no production needed
+    })]
+    AuditComplete,
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -94,35 +106,25 @@ fn main() {
 
     // ── App pipeline: sanitise (trim) then add task ───────────────────────
     let mut sanitize_pipeline: AppPipeline<TaskApp> = AppPipeline::new();
-    sanitize_pipeline.add_stage(Box::new(SanitizeAndAddStage));
+    sanitize_pipeline.add_stage(Box::new(TaskStages::SanitizeAndAdd));
     d.register_app(EV_SANITIZE, sanitize_pipeline);
 
     // ── App pipeline: add pre-sanitised task ─────────────────────────────
     let mut add_pipeline: AppPipeline<TaskApp> = AppPipeline::new();
-    add_pipeline.add_stage(Box::new(AddTaskStage));
+    add_pipeline.add_stage(Box::new(TaskStages::AddTask));
     d.register_app(EV_ADD_TASK, add_pipeline);
 
     // ── App pipeline: complete task ───────────────────────────────────────
     let mut complete_pipeline: AppPipeline<TaskApp> = AppPipeline::new();
-    complete_pipeline.add_stage(Box::new(CompleteTaskStage));
-    // Closure stage for audit log
-    complete_pipeline.add_stage(Box::new(FnAppProcess::new(|app: &mut TaskApp, ev| {
-        if let Some(&idx) = try_extract!(ev.data(), usize)
-            && idx < app.tasks.len()
-        {
-            println!("[audit] completed: '{}'", app.tasks[idx]);
-        }
-        Flow::Drop // audit log written — no production needed
-    })));
+    complete_pipeline.add_stage(Box::new(TaskStages::CompleteTask));
+    complete_pipeline.add_stage(Box::new(TaskStages::AuditComplete));
     d.register_app(EV_COMPLETE, complete_pipeline);
 
     // ── Pure pipeline: lowercase task name ───────────────────────────────
     // Demonstrates that pure Pipeline slots coexist with AppPipeline slots.
     let mut normalize = Pipeline::new();
     normalize.add_stage(Box::new(FnProcess::new(|ev| {
-        let lower = try_extract!(ev.data(), str)
-            .unwrap_or("")
-            .to_lowercase();
+        let lower = try_extract!(ev.data(), str).unwrap_or("").to_lowercase();
         Flow::Continue(Box::new(BasicEvent::new(ev.id(), lower)))
     })));
     d.register(EV_NORMALIZE, normalize);

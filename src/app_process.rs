@@ -28,9 +28,9 @@
 //!
 //! ```rust
 //! use egui_event::{
+//!     Flow,
 //!     app_process::{AppPipeline, FnAppProcess},
 //!     basic_event::BasicEvent,
-//!     Flow,
 //! };
 //!
 //! #[derive(Debug, Default)]
@@ -73,7 +73,7 @@ use {
 /// ## Example — named struct
 ///
 /// ```rust
-/// use egui_event::{app_process::AppProcess, Event, Flow};
+/// use egui_event::{Event, Flow, app_process::AppProcess};
 ///
 /// #[derive(Debug, Default)]
 /// struct Counter {
@@ -122,9 +122,9 @@ pub trait AppProcess<App>: Debug {
 ///
 /// ```rust
 /// use egui_event::{
+///     Flow,
 ///     app_process::{AppPipeline, FnAppProcess},
 ///     basic_event::BasicEvent,
-///     Flow,
 /// };
 ///
 /// #[derive(Debug, Default)]
@@ -227,9 +227,9 @@ impl<App: Debug> AppProcess<App> for AppPipeline<App> {
 ///
 /// ```rust
 /// use egui_event::{
+///     Flow,
 ///     app_process::{AppPipeline, FnAppProcess},
 ///     basic_event::BasicEvent,
-///     Flow,
 /// };
 ///
 /// #[derive(Debug, Default)]

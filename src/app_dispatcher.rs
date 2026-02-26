@@ -25,13 +25,13 @@
 //!
 //! ```rust
 //! use egui_event::{
-//!     app_process::FnAppProcess,
-//!     basic_event::BasicEvent,
-//!     fn_process::FnProcess,
 //!     AppDispatcher,
 //!     AppPipeline,
 //!     Flow,
 //!     Pipeline,
+//!     app_process::FnAppProcess,
+//!     basic_event::BasicEvent,
+//!     fn_process::FnProcess,
 //! };
 //!
 //! const EV_PURE: u64 = 1;
@@ -67,7 +67,7 @@
 //! ```
 
 use {
-    crate::{pipeline::Pipeline, AppPipeline, Event, EventId, Flow},
+    crate::{AppPipeline, Event, EventId, Flow, pipeline::Pipeline},
     std::{
         collections::{HashMap, VecDeque},
         fmt::Debug,

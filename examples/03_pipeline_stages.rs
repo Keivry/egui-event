@@ -1,13 +1,14 @@
 //! # Multi-stage pipeline: parse → validate → normalise
 //!
-//! Demonstrates a real-world **validation pipeline** built from named `Process`
-//! structs instead of ad-hoc closures.  Each stage has a single responsibility:
+//! Demonstrates a real-world **validation pipeline** built from a single
+//! `Process` enum whose variants carry their own configuration.  Each stage
+//! has a single responsibility:
 //!
 //! | Stage              | Responsibility                              |
 //! |--------------------|---------------------------------------------|
-//! | `ParseTemperature` | Extract `f64` from the payload; drop on err |
-//! | `ValidateRange`    | Drop if outside `[-100.0, 100.0]`           |
-//! | `NormaliseScale`   | Convert Celsius → Kelvin                    |
+//! | `Parse`            | Extract `f64` from the payload; drop on err |
+//! | `Validate`         | Drop if outside `[min, max]`                |
+//! | `Normalise`        | Convert Celsius → Kelvin                    |
 //!
 //! `Flow::Drop` short-circuits the pipeline so invalid data never reaches
 //! downstream consumers.
@@ -17,28 +18,26 @@
 //! cargo run --example 03_pipeline_stages
 //! ```
 
-use egui_event::{
-    Dispatcher,
-    Event,
-    Flow,
-    Pipeline,
-    Process,
-    basic_event::BasicEvent,
-    try_extract,
+use {
+    egui_event::{Dispatcher, Flow, Pipeline, basic_event::BasicEvent, try_extract},
+    egui_event_macros::Process,
 };
 
 const TEMPERATURE_EVENT: u64 = 10;
 
-// ── Stage 1: parse ───────────────────────────────────────────────────────────
+// ── Pipeline stages ───────────────────────────────────────────────────────────
 
-/// Accepts any numeric payload and normalises it to `f64`.
-/// Drops the event if the payload is not a recognised numeric type.
-#[derive(Debug)]
-struct ParseTemperature;
-
-impl Process for ParseTemperature {
-    fn process(&self, source: Box<dyn Event>) -> Flow {
-        let data = source.data();
+/// Three-stage temperature pipeline defined as a single enum.
+///
+/// - `Parse`     — accepts f32/f64 payloads, normalises to f64, drops otherwise.
+/// - `Validate`  — drops values outside the `[min, max]` range it carries.
+/// - `Normalise` — converts Celsius → Kelvin.
+#[derive(Debug, Process)]
+enum TemperatureStages {
+    /// Accepts any numeric payload and normalises it to `f64`.
+    /// Drops the event if the payload is not a recognised numeric type.
+    #[process(|ev| {
+        let data = ev.data();
         // Accept both f32 and f64 inputs.
         let celsius: Option<f64> = try_extract!(data, f64)
             .copied()
@@ -47,54 +46,40 @@ impl Process for ParseTemperature {
         match celsius {
             Some(c) => {
                 // Re-wrap as f64 so later stages always see a uniform type.
-                Flow::Continue(Box::new(BasicEvent::new(source.id(), c)))
+                Flow::Continue(Box::new(BasicEvent::new(ev.id(), c)))
             }
             None => {
-                eprintln!("[ParseTemperature] non-numeric payload — dropping");
+                eprintln!("[Parse] non-numeric payload — dropping");
                 Flow::Drop
             }
         }
-    }
-}
+    })]
+    Parse,
 
-// ── Stage 2: validate ────────────────────────────────────────────────────────
-
-/// Drops events whose value falls outside the physically plausible range.
-#[derive(Debug)]
-struct ValidateRange {
-    min: f64,
-    max: f64,
-}
-
-impl Process for ValidateRange {
-    fn process(&self, source: Box<dyn Event>) -> Flow {
-        let celsius = try_extract!(source.data(), f64)
+    /// Drops events whose value falls outside the physically plausible range.
+    #[process(|min, max, ev| {
+        let celsius = try_extract!(ev.data(), f64)
             .copied()
             .unwrap_or(f64::NAN);
-        if celsius >= self.min && celsius <= self.max {
-            Flow::Continue(source)
+        if celsius >= *min && celsius <= *max {
+            Flow::Continue(ev)
         } else {
             eprintln!(
-                "[ValidateRange] {celsius}°C out of [{}, {}] — dropping",
-                self.min, self.max
+                "[Validate] {celsius}°C out of [{}, {}] — dropping",
+                min, max
             );
             Flow::Drop
         }
-    }
-}
+    })]
+    Validate { min: f64, max: f64 },
 
-// ── Stage 3: normalise ───────────────────────────────────────────────────────
-
-/// Converts Celsius to Kelvin so all downstream consumers work in a single unit.
-#[derive(Debug)]
-struct NormaliseScale;
-
-impl Process for NormaliseScale {
-    fn process(&self, source: Box<dyn Event>) -> Flow {
-        let celsius = try_extract!(source.data(), f64).copied().unwrap_or(0.0);
+    /// Converts Celsius to Kelvin so all downstream consumers work in a single unit.
+    #[process(|ev| {
+        let celsius = try_extract!(ev.data(), f64).copied().unwrap_or(0.0);
         let kelvin = celsius + 273.15;
-        Flow::Continue(Box::new(BasicEvent::new(source.id(), kelvin)))
-    }
+        Flow::Continue(Box::new(BasicEvent::new(ev.id(), kelvin)))
+    })]
+    Normalise,
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────────
@@ -103,12 +88,12 @@ fn main() {
     let mut dispatcher = Dispatcher::new();
 
     let mut pipeline = Pipeline::new();
-    pipeline.add_stage(Box::new(ParseTemperature));
-    pipeline.add_stage(Box::new(ValidateRange {
+    pipeline.add_stage(Box::new(TemperatureStages::Parse));
+    pipeline.add_stage(Box::new(TemperatureStages::Validate {
         min: -100.0,
         max: 100.0,
     }));
-    pipeline.add_stage(Box::new(NormaliseScale));
+    pipeline.add_stage(Box::new(TemperatureStages::Normalise));
     dispatcher.register(TEMPERATURE_EVENT, pipeline);
 
     // ── Test cases ───────────────────────────────────────────────────────────

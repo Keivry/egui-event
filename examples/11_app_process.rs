@@ -9,7 +9,7 @@
 //! | Stage             | Responsibility                            |
 //! |-------------------|-------------------------------------------|
 //! | `ValidateStock`   | Drop the event if the item is out of stock|
-//! | `FnAppProcess`    | Add item to cart via closure              |
+//! | `AddToCart`       | Add item to cart via inline closure       |
 //! | `AuditLogger`     | Append a log entry to `App`               |
 //!
 //! Run with:
@@ -17,14 +17,9 @@
 //! cargo run --example 11_app_process
 //! ```
 
-use egui_event::{
-    AppPipeline,
-    AppProcess,
-    Event,
-    Flow,
-    app_process::FnAppProcess,
-    basic_event::BasicEvent,
-    try_extract,
+use {
+    egui_event::{AppPipeline, Flow, basic_event::BasicEvent, try_extract},
+    egui_event_macros::AppProcess,
 };
 
 // ── Application state ─────────────────────────────────────────────────────────
@@ -51,37 +46,44 @@ impl ShoppingApp {
 
 const ADD_TO_CART: u64 = 1;
 
-// ── Stage 1: validate stock (named struct) ────────────────────────────────────
+// ── Pipeline stages ───────────────────────────────────────────────────────────
 
-/// Drops the event when the requested item has zero stock.
-#[derive(Debug)]
-struct ValidateStock;
-
-impl AppProcess<ShoppingApp> for ValidateStock {
-    fn process(&self, app: &mut ShoppingApp, source: Box<dyn Event>) -> Flow {
-        let item = try_extract!(source.data(), str).unwrap_or("");
+/// Three-stage shopping-cart pipeline defined as a single enum.
+///
+/// - `ValidateStock` — drops the event when the item has zero stock.
+/// - `AddToCart`     — pushes the item into `app.cart`.
+/// - `AuditLogger`   — appends a human-readable entry to `app.audit_log`.
+#[derive(Debug, AppProcess)]
+#[app_process(ShoppingApp)]
+enum CartStages {
+    /// Drops the event when the requested item has zero stock.
+    #[process(|app: &mut ShoppingApp, ev| {
+        let item = try_extract!(ev.data(), str).unwrap_or("");
         let in_stock = app.stock.get(item).copied().unwrap_or(0) > 0;
         if in_stock {
-            Flow::Continue(source)
+            Flow::Continue(ev)
         } else {
             println!("[ValidateStock] '{}' out of stock — dropping", item);
             Flow::Drop
         }
-    }
-}
+    })]
+    ValidateStock,
 
-// ── Stage 3: audit logger (named struct) ──────────────────────────────────────
+    /// Adds the item to the cart.
+    #[process(|app: &mut ShoppingApp, ev| {
+        let item = try_extract!(ev.data(), str).unwrap_or("").to_owned();
+        app.cart.push(item);
+        Flow::Continue(ev)
+    })]
+    AddToCart,
 
-/// Appends a human-readable entry to the app's audit log.
-#[derive(Debug)]
-struct AuditLogger;
-
-impl AppProcess<ShoppingApp> for AuditLogger {
-    fn process(&self, app: &mut ShoppingApp, source: Box<dyn Event>) -> Flow {
-        let item = try_extract!(source.data(), str).unwrap_or("?");
+    /// Appends a human-readable entry to the app's audit log.
+    #[process(|app: &mut ShoppingApp, ev| {
+        let item = try_extract!(ev.data(), str).unwrap_or("?");
         app.audit_log.push(format!("added '{item}' to cart"));
-        Flow::Continue(source)
-    }
+        Flow::Continue(ev)
+    })]
+    AuditLogger,
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -90,18 +92,14 @@ fn main() {
     // Build the pipeline. Stages run left-to-right.
     let mut pipeline: AppPipeline<ShoppingApp> = AppPipeline::new();
 
-    // Stage 1: validate stock (named struct)
-    pipeline.add_stage(Box::new(ValidateStock));
+    // Stage 1: validate stock
+    pipeline.add_stage(Box::new(CartStages::ValidateStock));
 
-    // Stage 2: add item to cart (closure via FnAppProcess)
-    pipeline.add_stage(Box::new(FnAppProcess::new(|app: &mut ShoppingApp, ev| {
-        let item = try_extract!(ev.data(), str).unwrap_or("").to_owned();
-        app.cart.push(item);
-        Flow::Continue(ev)
-    })));
+    // Stage 2: add item to cart
+    pipeline.add_stage(Box::new(CartStages::AddToCart));
 
-    // Stage 3: audit log (named struct)
-    pipeline.add_stage(Box::new(AuditLogger));
+    // Stage 3: audit log
+    pipeline.add_stage(Box::new(CartStages::AuditLogger));
 
     let mut app = ShoppingApp::new();
 
@@ -133,6 +131,8 @@ fn main() {
     // ── Nesting: AppPipeline implements AppProcess ────────────────────────────
 
     println!("\n── Nested pipeline ──");
+
+    use egui_event::app_process::FnAppProcess;
 
     let mut inner: AppPipeline<ShoppingApp> = AppPipeline::new();
     inner.add_stage(Box::new(FnAppProcess::new(|app: &mut ShoppingApp, ev| {
