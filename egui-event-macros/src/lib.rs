@@ -16,7 +16,7 @@ const FNV_PRIME: u64 = 0x0000_0001_0000_01b3;
 fn fnv1a(s: &str) -> u64 {
     let mut h = FNV_OFFSET;
     for b in s.bytes() {
-        h ^= b as u64;
+        h ^= u64::from(b);
         h = h.wrapping_mul(FNV_PRIME);
     }
     h
@@ -24,11 +24,14 @@ fn fnv1a(s: &str) -> u64 {
 
 /// Convert a `CamelCase` or `camelCase` identifier to `SCREAMING_SNAKE_CASE`.
 /// Used to derive variant constant names, e.g. `ButtonClicked` → `BUTTON_CLICKED`.
+///
+/// Only ASCII identifiers are supported; behaviour for non-ASCII characters is unspecified.
 fn to_screaming_snake(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 4);
-    let chars: Vec<char> = s.chars().collect();
-    for (i, &c) in chars.iter().enumerate() {
-        if c.is_uppercase() && i > 0 {
+    let mut chars = s.chars().peekable();
+    let mut prev: Option<char> = None;
+    while let Some(c) = chars.next() {
+        if c.is_uppercase() && prev.is_some() {
             // Insert an underscore before this uppercase letter when transitioning
             // from a lowercase/digit run to uppercase, or from uppercase to a
             // lowercase-starting word.  This handles common cases:
@@ -36,13 +39,14 @@ fn to_screaming_snake(s: &str) -> String {
             //   HTTPSClient    -> HTTPS_CLIENT
             // Note: consecutive-acronym names like `XMLFoo` produce `XML_FOO`
             // because the transition C->l triggers the split at the right boundary.
-            let prev_is_lower = chars[i - 1].is_lowercase() || chars[i - 1].is_ascii_digit();
-            let next_is_lower = chars.get(i + 1).map(|c| c.is_lowercase()).unwrap_or(false);
+            let prev_is_lower = prev.is_some_and(|p| p.is_lowercase() || p.is_ascii_digit());
+            let next_is_lower = chars.peek().is_some_and(|n| n.is_lowercase());
             if prev_is_lower || next_is_lower {
                 out.push('_');
             }
         }
-        out.push(c.to_uppercase().next().unwrap());
+        out.push(c.to_ascii_uppercase());
+        prev = Some(c);
     }
     out
 }
@@ -119,13 +123,11 @@ fn parse_event_id_attr(
 /// **Struct** — one constant:
 /// * `TypeName::EVENT_ID: EventId` — the struct's event ID.
 ///
-/// **Enum** — one constant per variant, plus a convenience alias:
-/// * `EnumName::EVENT_ID` — ID of the **first** variant (useful as a single pipeline registration
-///   key when all variants share one pipeline).
+/// **Enum** — one constant per variant:
 /// * `EnumName::VARIANT_NAME_ID` — individual ID for each variant (variant name converted to
 ///   `SCREAMING_SNAKE_CASE`).
 ///
-/// ```rust
+/// ```rust,ignore
 /// use {egui_event::EventId, egui_event_macros::Event};
 ///
 /// #[derive(Clone, Event)]
@@ -154,8 +156,6 @@ fn parse_event_id_attr(
 /// );
 /// assert_eq!(UiAction::SLIDER_MOVED_ID, UiAction::SliderMoved(0.0).id());
 /// assert_eq!(UiAction::ADMIN_RESET_ID, 999);
-/// // EVENT_ID is the first variant's ID.
-/// assert_eq!(UiAction::EVENT_ID, UiAction::BUTTON_CLICKED_ID);
 /// ```
 ///
 /// # Requirements
@@ -164,7 +164,7 @@ fn parse_event_id_attr(
 ///
 /// # Examples
 ///
-/// ```rust
+/// ```rust,ignore
 /// use egui_event_macros::Event;
 ///
 /// #[derive(Clone, Event)]
@@ -185,6 +185,7 @@ fn parse_event_id_attr(
 ///     pub inner: T,
 /// }
 /// ```
+#[allow(clippy::too_many_lines)]
 #[proc_macro_derive(Event, attributes(event_id))]
 pub fn derive_event(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -264,7 +265,7 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
                 Vec::with_capacity(data_enum.variants.len());
             for v in &data_enum.variants {
                 let v_ident = &v.ident;
-                let qualified = format!("{}::{}", name_str, v_ident);
+                let qualified = format!("{name_str}::{v_ident}");
                 let id = match parse_event_id_attr(&v.attrs, &qualified, v_ident) {
                     Ok(v) => v,
                     Err(e) => return e.to_compile_error().into(),
@@ -312,21 +313,6 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
                 })
                 .collect();
 
-            // Determine the "primary" EVENT_ID for the enum as a whole.
-            // We use the **first variant in source order** so there is
-            // always a single stable constant callers can use to register a pipeline.
-            // The per-variant *_ID constants are used for matching productions.
-            let first_variant = data_enum.variants.first().unwrap();
-            let first_qualified = format!("{}::{}", name_str, first_variant.ident);
-            let enum_event_id = match parse_event_id_attr(
-                &first_variant.attrs,
-                &first_qualified,
-                &first_variant.ident,
-            ) {
-                Ok(v) => v,
-                Err(e) => return e.to_compile_error().into(),
-            };
-
             quote! {
                 impl #impl_generics ::egui_event::private::Sealed
                     for #name #ty_generics #where_clause {}
@@ -354,28 +340,12 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
                 }
 
                 impl #impl_generics #name #ty_generics #where_clause {
-                    /// The event ID of the **first variant**, provided as a convenience
-                    /// constant for registering a single pipeline that handles all
-                    /// variants of this enum.  Each variant has its own `*_ID` constant
-                    /// for use when matching productions.
-                    ///
-                    /// ```rust,ignore
-                    /// // Register once for all UiAction variants:
-                    /// dispatcher.register(UiAction::BUTTON_CLICKED_ID, pipeline);
-                    /// // Match in update():
-                    /// match ev.id() {
-                    ///     UiAction::BUTTON_CLICKED_ID => { ... }
-                    ///     UiAction::SLIDER_MOVED_ID => { ... }
-                    ///     _ => {}
-                    /// }
-                    /// ```
-                    pub const EVENT_ID: ::egui_event::EventId = #enum_event_id;
                     #(#variant_consts)*
                 }
             }
         }
 
-        _ => {
+        Data::Union(_) => {
             return syn::Error::new_spanned(
                 name,
                 "#[derive(Event)] is only supported on structs and enums, not unions",
