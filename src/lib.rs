@@ -2,11 +2,13 @@ mod data;
 mod dispatcher;
 mod pipeline;
 
+pub mod app_dispatcher;
 pub mod app_process;
 pub mod basic_event;
 pub mod fn_process;
 
 pub use {
+    app_dispatcher::AppDispatcher,
     app_process::{AppPipeline, AppProcess, FnAppProcess},
     data::DataType,
     dispatcher::Dispatcher,

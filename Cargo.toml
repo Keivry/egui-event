@@ -64,3 +64,6 @@ required-features = ["macros"]
 
 [[example]]
 name = "11_app_process"
+
+[[example]]
+name = "12_app_dispatcher"

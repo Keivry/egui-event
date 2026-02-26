@@ -307,6 +307,27 @@ assert_eq!(app.counter, 1);
 `AppPipeline<App>` itself implements `AppProcess<App>`, so pipelines can be nested.
 See `examples/11_app_process.rs` for a full shopping-cart demonstration.
 
+### `AppDispatcher<App>` — synchronous main-thread dispatcher
+
+`AppDispatcher<App>` combines pure [`Pipeline`] and [`AppPipeline`] routing
+under one synchronous dispatcher — no thread pool, no async channel.
+Each event ID maps to **exactly one** slot (pure or app, never both).
+
+| Method | Registers |
+|---|---|
+| `register(id, Pipeline)` | Pure pipeline — data transformation, no app access |
+| `register_app(id, AppPipeline)` | App pipeline — receives `&mut App` |
+
+```rust
+// In eframe::App::update()
+self.app_dispatcher.run(&mut *self); // processes all pending events
+for ev in self.app_dispatcher.take_productions() {
+    // handle productions from pure pipelines
+}
+```
+
+See `examples/12_app_dispatcher.rs` for a full task-manager demonstration.
+
 ## Feature Flags
 
 | Feature | Default | Description |
@@ -327,12 +348,13 @@ egui-event-macros = { version = "0.1" }
 cargo test
 ```
 
-34 integration tests + 19 macro_derive tests + 19 doctests cover:
+34 integration tests + 19 macro_derive tests + 20 doctests cover:
 
 - All `DataType` variants and `Complex`/`Custom` access
 - `Pipeline` flow control (`Continue`, `Break`, `Drop`, multi-stage ordering)
 - `Dispatcher` sync/async dispatch, multiple productions, pipeline unregistration
 - `AppProcess<App>` trait, `AppPipeline` nesting, and `FnAppProcess` closure adapter
+- `AppDispatcher<App>` mixed pure/app pipeline routing
 
 ## Design trade-offs
 
