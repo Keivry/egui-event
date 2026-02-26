@@ -34,6 +34,7 @@ use egui_event::{Event, try_extract, basic_event::BasicEvent};
 let ev = BasicEvent::new(1, 42_i32);
 assert_eq!(ev.id(), 1);
 assert_eq!(try_extract!(ev.data(), i32).copied(), Some(42));
+```
 
 Or derive it automatically:
 
@@ -127,8 +128,13 @@ pipeline.add_stage(Box::new(FnProcess::new(|ev| {
 })));
 
 let result = pipeline.run(Box::new(BasicEvent::new(1, 5_i32)));
-assert_eq!(try_extract!(result.unwrap().data(), i32).copied(), Some(15));
-```
+match result {
+    Flow::Continue(ev) | Flow::Break(ev) => {
+        assert_eq!(try_extract!(ev.data(), i32).copied(), Some(15));
+    }
+    Flow::Drop => {}
+    _ => {} // required: Flow is #[non_exhaustive]
+}
 
 Use `FnProcess::new(closure)` for ad-hoc stages.  For reusable logic implement
 `Process` on a named struct:
@@ -136,6 +142,7 @@ Use `FnProcess::new(closure)` for ad-hoc stages.  For reusable logic implement
 ```rust
 use egui_event::{Event, try_extract, Flow, Process};
 
+#[derive(Debug)]
 struct ValidatePositive;
 
 impl Process for ValidatePositive {
@@ -211,6 +218,30 @@ dispatcher.emit_async(Box::new(BasicEvent::new(HEAVY_TASK, ())));
 dispatcher.poll_productions();
 ```
 
+#### Inline dispatch (bypass the queue)
+
+Use `dispatch` to run a pipeline immediately on the calling thread, without
+going through the pending queue.  The production is available before the method
+returns:
+
+```rust
+// Runs the pipeline inline; production is available immediately
+dispatcher.dispatch(Box::new(BasicEvent::new(1, 7_i32)));
+let prods = dispatcher.take_productions();
+assert_eq!(try_extract!(prods[0].data(), i32).copied(), Some(14));
+```
+
+#### Constructors and back-pressure
+
+| Constructor | Pool size | Pending queue capacity |
+|-------------|-----------|------------------------|
+| `Dispatcher::new()` | `available_parallelism` | 1024 |
+| `Dispatcher::with_pool_size(n)` | `n` | 1024 |
+| `Dispatcher::with_config(pool, cap)` | `pool` | `cap` |
+
+`emit` **blocks** the caller when the pending queue is full (bounded
+back-pressure).  Tune the capacity with `with_config` to match your workload.
+
 ### `try_extract!` macro
 
 Convenience helper for downcasting a `DataType` payload.  Returns `Option<&T>`.
@@ -251,7 +282,7 @@ egui-event-macros = { version = "0.1" }
 cargo test
 ```
 
-34 integration tests + 12 macro_derive tests + 13 doctests cover:
+34 integration tests + 19 macro_derive tests + 15 doctests cover:
 
 - All `DataType` variants and `Complex`/`Custom` access
 - `Pipeline` flow control (`Continue`, `Break`, `Drop`, multi-stage ordering)

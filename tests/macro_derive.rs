@@ -194,7 +194,7 @@ fn derive_non_clone_struct_compiles_and_works() {
     );
 }
 
-// ── Associated constants (EVENT_ID / variant *_ID) ───────────────────────────────────────────
+// ── Associated constants (EVENT_ID for structs / variant *_ID for enums) ────────────────────────
 
 #[test]
 fn derive_struct_event_id_const_matches_instance() {
@@ -230,12 +230,6 @@ fn derive_enum_explicit_id_in_const() {
 }
 
 #[test]
-fn derive_enum_event_id_is_first_variant() {
-    // EVENT_ID is the ID of the first variant (ButtonClicked).
-    assert_eq!(UiAction::EVENT_ID, UiAction::BUTTON_CLICKED_ID);
-}
-
-#[test]
 fn derive_enum_consts_are_distinct() {
     // All three variant constants must be different values.
     assert_ne!(UiAction::BUTTON_CLICKED_ID, UiAction::SLIDER_MOVED_ID);
@@ -250,9 +244,6 @@ fn derive_struct_const_usable_in_match() {
         username: String::new(),
     }
     .id();
-    let matched = match id {
-        LoginEvent::EVENT_ID => true,
-        _ => false,
-    };
+    let matched = matches!(id, LoginEvent::EVENT_ID);
     assert!(matched);
 }

@@ -63,7 +63,7 @@ impl DeriveApp {
 
         // ── ThemeToggled ─────────────────────────────────────────────────────
         let mut theme_p = Pipeline::new();
-        theme_p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
+        theme_p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
         dispatcher.register(AppEvent::THEME_TOGGLED_ID, theme_p);
 
         // ── FontSizeChanged ──────────────────────────────────────────────────
@@ -90,12 +90,12 @@ impl DeriveApp {
 
         // ── CounterStep ──────────────────────────────────────────────────────
         let mut counter_p = Pipeline::new();
-        counter_p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
+        counter_p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
         dispatcher.register(AppEvent::COUNTER_STEP_ID, counter_p);
 
         // ── AdminReset (ID = 999) ────────────────────────────────────────────
         let mut reset_p = Pipeline::new();
-        reset_p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
+        reset_p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
         dispatcher.register(AppEvent::ADMIN_RESET_ID, reset_p);
 
         Self {

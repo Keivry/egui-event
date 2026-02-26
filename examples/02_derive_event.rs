@@ -3,7 +3,7 @@
 //! Shows how to use the procedural macro to eliminate boilerplate:
 //!
 //! * A plain struct gets a single `EVENT_ID` constant (FNV-1a hash of the type name).
-//! * An enum gets one `*_ID` constant per variant (`CamelCase` → `SCREAMING_SNAKE_CASE_ID`).
+//! * An enum gets one `*_ID` constant per variant (`CamelCase` → `SCREAMING_SNAKE_CASE_ID`);
 //! * Explicit IDs override the default hash via `#[event_id(N)]`.
 //!
 //! Run with:
@@ -95,12 +95,12 @@ fn main() {
 
     // Pipeline for LoginEvent: echo the username as a production.
     let mut login_pipeline = Pipeline::new();
-    login_pipeline.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
+    login_pipeline.add_stage(Box::new(FnProcess::new(Flow::Continue)));
     dispatcher.register(LoginEvent::EVENT_ID, login_pipeline);
 
     // Pipeline for ButtonClicked: echo the button label.
     let mut click_pipeline = Pipeline::new();
-    click_pipeline.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
+    click_pipeline.add_stage(Box::new(FnProcess::new(Flow::Continue)));
     dispatcher.register(UiAction::BUTTON_CLICKED_ID, click_pipeline);
 
     // Pipeline for SliderMoved: clamp the f32 to [0.0, 1.0].
@@ -115,7 +115,7 @@ fn main() {
     // ── Emit derived events ──────────────────────────────────────────────────
 
     // Struct event — dispatched directly (derive implements `Event`).
-    dispatcher.emit_sync(Box::new(LoginEvent {
+    dispatcher.dispatch(Box::new(LoginEvent {
         username: "alice".into(),
     }));
 

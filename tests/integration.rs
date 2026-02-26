@@ -291,11 +291,11 @@ fn dispatcher_unreg_removes_pipeline() {
 }
 
 #[test]
-fn dispatcher_emit_sync_immediate() {
+fn dispatcher_dispatch_immediate() {
     let mut d = Dispatcher::new();
     d.register(EV_ADD, make_add_pipeline());
-    // emit_sync bypasses the queue and processes immediately
-    d.emit_sync(Box::new(BasicEvent::new(EV_ADD, 0_i32)));
+    // dispatch bypasses the queue and processes immediately
+    d.dispatch(Box::new(BasicEvent::new(EV_ADD, 0_i32)));
     // No need to call run() – production should already be present
     let prods = d.take_productions();
     assert_eq!(prods.len(), 1);
