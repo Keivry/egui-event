@@ -50,7 +50,9 @@ pub enum DataType {
 
 impl DataType {
     /// Wrap any `Send + Sync + 'static` value as a [`DataType::Custom`].
-    pub fn custom<T: Any + Send + Sync>(val: T) -> Self { DataType::Custom(Arc::new(val)) }
+    pub fn custom<T: Any + Send + Sync + 'static>(val: T) -> Self {
+        DataType::Custom(Arc::new(val))
+    }
 
     /// Destructure a 2-element [`DataType::Complex`] payload.
     ///
@@ -130,7 +132,8 @@ impl DataType {
 impl EventPayload for DataType {
     /// Returns a reference to the inner value for downcasting.
     ///
-    /// * `Custom`  — returns the inner `Arc` value directly (the user's type).
+    /// * `Custom`  — returns a reference to the wrapped value (the user's type, not the `Arc`
+    ///   itself).
     /// * Primitive variants — returns a reference to the primitive.
     /// * `Complex` — returns a reference to the `Vec<DataType>`.
     /// * `None`    — returns `&()` so `try_extract!(data, ())` tests for no-data payload.
@@ -170,6 +173,41 @@ impl EventPayload for DataType {
     }
 }
 
+// ── PartialEq ───────────────────────────────────────────────────────────────
+
+/// Structural equality for all variants except [`DataType::Custom`].
+///
+/// `Custom` wraps an `Arc<dyn Any + Send + Sync>` whose inner type is erased.
+/// Without knowing the concrete type there is no safe way to compare values, so
+/// `Custom == Custom` always returns `false`.  To compare custom payloads,
+/// downcast them with [`EventPayload::as_any`] and compare the concrete type.
+impl PartialEq for DataType {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (DataType::None, DataType::None) => true,
+            (DataType::Bool(a), DataType::Bool(b)) => a == b,
+            (DataType::I8(a), DataType::I8(b)) => a == b,
+            (DataType::I16(a), DataType::I16(b)) => a == b,
+            (DataType::I32(a), DataType::I32(b)) => a == b,
+            (DataType::I64(a), DataType::I64(b)) => a == b,
+            (DataType::I128(a), DataType::I128(b)) => a == b,
+            (DataType::U8(a), DataType::U8(b)) => a == b,
+            (DataType::U16(a), DataType::U16(b)) => a == b,
+            (DataType::U32(a), DataType::U32(b)) => a == b,
+            (DataType::U64(a), DataType::U64(b)) => a == b,
+            (DataType::U128(a), DataType::U128(b)) => a == b,
+            (DataType::Usize(a), DataType::Usize(b)) => a == b,
+            (DataType::F32(a), DataType::F32(b)) => a == b,
+            (DataType::F64(a), DataType::F64(b)) => a == b,
+            (DataType::Str(a), DataType::Str(b)) => a == b,
+            (DataType::Complex(a), DataType::Complex(b)) => a == b,
+            // Custom: type-erased; cannot compare without knowing the concrete type.
+            (DataType::Custom(_), DataType::Custom(_)) => false,
+            _ => false,
+        }
+    }
+}
+
 // ── From impls ──────────────────────────────────────────────────────────────
 
 impl From<bool> for DataType {
@@ -193,11 +231,17 @@ impl From<i32> for DataType {
 impl From<i64> for DataType {
     fn from(v: i64) -> Self { DataType::I64(v) }
 }
+impl From<i128> for DataType {
+    fn from(v: i128) -> Self { DataType::I128(v) }
+}
 impl From<u32> for DataType {
     fn from(v: u32) -> Self { DataType::U32(v) }
 }
 impl From<u64> for DataType {
     fn from(v: u64) -> Self { DataType::U64(v) }
+}
+impl From<u128> for DataType {
+    fn from(v: u128) -> Self { DataType::U128(v) }
 }
 impl From<usize> for DataType {
     fn from(v: usize) -> Self { DataType::Usize(v) }
