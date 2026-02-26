@@ -333,7 +333,20 @@ impl Dispatcher {
     ///
     /// Use this when you need a production available in the same call frame without
     /// going through the pending queue.
-    pub fn dispatch(&mut self, event: Box<dyn Event>) { self.dispatch_immediate(event); }
+    pub fn dispatch(&mut self, event: Box<dyn Event>) {
+        if let Some(pipeline) = self.pipelines.get(&event.id()) {
+            match pipeline.run(event) {
+                Flow::Continue(ev) | Flow::Break(ev) => self.productions.push(ev),
+                Flow::Drop => {}
+            }
+        } else {
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "egui-event [DEBUG]: dispatch dropped event id={} \u{2014} no pipeline registered",
+                event.id()
+            );
+        }
+    }
 
     /// Emit and dispatch the event to the internal **rayon thread pool**.
     ///
@@ -444,22 +457,7 @@ impl Dispatcher {
     pub fn run(&mut self) {
         while let Ok(event) = self.pending_rx.try_recv() {
             self.pending_len.fetch_sub(1, Ordering::Relaxed);
-            self.dispatch_immediate(event);
-        }
-    }
-
-    fn dispatch_immediate(&mut self, event: Box<dyn Event>) {
-        if let Some(pipeline) = self.pipelines.get(&event.id()) {
-            match pipeline.run(event) {
-                Flow::Continue(ev) | Flow::Break(ev) => self.productions.push(ev),
-                Flow::Drop => {}
-            }
-        } else {
-            #[cfg(debug_assertions)]
-            eprintln!(
-                "egui-event [DEBUG]: dispatch dropped event id={} \u{2014} no pipeline registered",
-                event.id()
-            );
+            self.dispatch(event);
         }
     }
 
