@@ -261,6 +261,52 @@ let data = ev.data();
 assert_eq!(try_extract!(data, str), Some("hello"));
 ```
 
+### `AppProcess<App>` — main-thread app-aware stages
+
+Use `AppProcess<App>` when a pipeline stage needs **mutable access to your `App`**
+state.  Unlike `Process`, it does **not** require `Send + Sync` and runs exclusively
+on the egui main thread.
+
+| Trait | Use when |
+|---|---|
+| `Process` | Pure data transformation; no app state needed |
+| `AppProcess<App>` | Stage needs to call app methods / mutate app state |
+
+```rust
+use egui_event::{AppPipeline, app_process::FnAppProcess, basic_event::BasicEvent, Flow};
+
+#[derive(Debug, Default)]
+struct MyApp { counter: i32 }
+
+let mut pipeline: AppPipeline<MyApp> = AppPipeline::new();
+
+// Closure stage
+pipeline.add_stage(Box::new(FnAppProcess::new(|app: &mut MyApp, ev| {
+    app.counter += 1;
+    Flow::Continue(ev)
+})));
+
+// Named struct stage
+use egui_event::app_process::AppProcess;
+
+#[derive(Debug)]
+struct ResetStage;
+
+impl AppProcess<MyApp> for ResetStage {
+    fn process(&self, app: &mut MyApp, ev: Box<dyn egui_event::Event>) -> Flow {
+        app.counter = 0;
+        Flow::Continue(ev)
+    }
+}
+
+let mut app = MyApp::default();
+pipeline.run(&mut app, Box::new(BasicEvent::new(1, 0_i32)));
+assert_eq!(app.counter, 1);
+```
+
+`AppPipeline<App>` itself implements `AppProcess<App>`, so pipelines can be nested.
+See `examples/11_app_process.rs` for a full shopping-cart demonstration.
+
 ## Feature Flags
 
 | Feature | Default | Description |
@@ -281,11 +327,12 @@ egui-event-macros = { version = "0.1" }
 cargo test
 ```
 
-34 integration tests + 19 macro_derive tests + 15 doctests cover:
+34 integration tests + 19 macro_derive tests + 19 doctests cover:
 
 - All `DataType` variants and `Complex`/`Custom` access
 - `Pipeline` flow control (`Continue`, `Break`, `Drop`, multi-stage ordering)
 - `Dispatcher` sync/async dispatch, multiple productions, pipeline unregistration
+- `AppProcess<App>` trait, `AppPipeline` nesting, and `FnAppProcess` closure adapter
 
 ## Design trade-offs
 

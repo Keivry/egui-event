@@ -61,3 +61,6 @@ name = "09_egui_panels"
 [[example]]
 name = "10_egui_derive_event"
 required-features = ["macros"]
+
+[[example]]
+name = "11_app_process"

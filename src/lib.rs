@@ -2,10 +2,16 @@ mod data;
 mod dispatcher;
 mod pipeline;
 
+pub mod app_process;
 pub mod basic_event;
 pub mod fn_process;
 
-pub use {data::DataType, dispatcher::Dispatcher, pipeline::Pipeline};
+pub use {
+    app_process::{AppPipeline, AppProcess, FnAppProcess},
+    data::DataType,
+    dispatcher::Dispatcher,
+    pipeline::Pipeline,
+};
 
 pub type EventId = u64;
 
