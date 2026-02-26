@@ -10,6 +10,14 @@ pub use {data::DataType, dispatcher::Dispatcher, pipeline::Pipeline};
 pub type EventId = u64;
 
 /// Controls how data flows through a [`Pipeline`].
+///
+/// # Design note: `Clone` not implemented
+///
+/// `Flow` wraps a `Box<dyn Event>` trait object.  Because `Box<dyn Event>`
+/// cannot be cloned without adding a `dyn-clone` dependency or a `clone_box`
+/// method to the `Event` trait, `Flow` intentionally does **not** implement
+/// `Clone`.  To reuse an event in multiple stages, re-emit it explicitly or
+/// use `Arc<dyn Event>` in your application layer.
 #[non_exhaustive]
 pub enum Flow {
     /// Pass the event to the next stage.
@@ -103,12 +111,7 @@ pub mod private {
 /// let s = ev.data().as_any().downcast_ref::<String>();
 /// ```
 ///
-/// ## Deprecated typed accessors
-///
-/// The individual `as_bool()`, `as_i32()`, `as_str()`, `as_i32_at()` … methods
-/// are **deprecated** and will be removed in a future release.  They exist only
-/// for backwards compatibility.  Migrate to [`try_extract!`] instead.
-///
+/// ## Sealed trait
 /// ## Sealed trait
 ///
 /// This trait is **sealed**: you cannot implement it outside this crate.
@@ -117,9 +120,10 @@ pub mod private {
 pub trait EventPayload: Send + Sync + private::Sealed {
     /// Returns a reference to the inner value for downcasting via [`try_extract!`].
     ///
-    /// Each variant exposes its inner primitive (or `Arc` payload for `Custom`,
-    /// `Vec<DataType>` for `Complex`, `&()` for `None`) so that
-    /// `downcast_ref::<T>()` works correctly.
+    /// Each variant exposes its inner value for downcasting via [`try_extract!`]:
+    /// primitives return a reference to the primitive, `Str` returns `&String`,
+    /// `Complex` returns `&Vec<DataType>`, `None` returns `&()`, and `Custom`
+    /// returns a reference to the wrapped user type (not the `Arc` itself).
     fn as_any(&self) -> &dyn std::any::Any;
 
     /// Returns `true` if this payload carries no data ([`DataType::None`]).

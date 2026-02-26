@@ -28,10 +28,22 @@ impl Pipeline {
     #[must_use]
     pub fn new() -> Self { Self::default() }
 
+    /// Create a pipeline with pre-allocated capacity for `capacity` stages.
+    ///
+    /// Equivalent to [`Self::new`] but avoids repeated reallocations when
+    /// the number of stages is known upfront.
+    #[must_use]
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            stages: Vec::with_capacity(capacity),
+        }
+    }
+
     /// Append a processing stage.
     pub fn add_stage(&mut self, stage: Box<dyn Process>) { self.stages.push(stage); }
 
     /// Remove and return the stage at `index`, or `None` if out of range.
+    #[must_use]
     pub fn remove_stage(&mut self, index: usize) -> Option<Box<dyn Process>> {
         if index < self.stages.len() {
             Some(self.stages.remove(index))
@@ -74,7 +86,7 @@ impl Pipeline {
     /// match p.run(Box::new(BasicEvent::new(1, 0_i32))) {
     ///     Flow::Continue(ev) | Flow::Break(ev) => { /* use ev */ }
     ///     Flow::Drop => {}
-    ///     _ => {}
+    ///     _ => {} // required: Flow is #[non_exhaustive]
     /// }
     /// ```
     #[must_use]
