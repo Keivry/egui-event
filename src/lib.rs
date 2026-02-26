@@ -18,7 +18,6 @@ pub type EventId = u64;
 /// method to the `Event` trait, `Flow` intentionally does **not** implement
 /// `Clone`.  To reuse an event in multiple stages, re-emit it explicitly or
 /// use `Arc<dyn Event>` in your application layer.
-#[non_exhaustive]
 pub enum Flow {
     /// Pass the event to the next stage.
     ///
@@ -111,7 +110,6 @@ pub mod private {
 /// let s = ev.data().as_any().downcast_ref::<String>();
 /// ```
 ///
-/// ## Sealed trait
 /// ## Sealed trait
 ///
 /// This trait is **sealed**: you cannot implement it outside this crate.

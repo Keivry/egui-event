@@ -86,7 +86,6 @@ impl Pipeline {
     /// match p.run(Box::new(BasicEvent::new(1, 0_i32))) {
     ///     Flow::Continue(ev) | Flow::Break(ev) => { /* use ev */ }
     ///     Flow::Drop => {}
-    ///     _ => {} // required: Flow is #[non_exhaustive]
     /// }
     /// ```
     #[must_use]

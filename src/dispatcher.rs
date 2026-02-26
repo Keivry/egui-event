@@ -1,10 +1,10 @@
 use {
     crate::{Event, EventId, Flow, pipeline::Pipeline},
     std::{
-        collections::HashMap,
+        collections::{HashMap, VecDeque},
         sync::{
             Arc,
-            atomic::{AtomicU64, AtomicUsize, Ordering},
+            atomic::{AtomicU64, Ordering},
             mpsc::{self, Receiver, SyncSender},
         },
     },
@@ -83,14 +83,9 @@ pub struct Dispatcher {
     /// Each event ID maps to exactly one pipeline.
     pipelines: HashMap<EventId, Arc<Pipeline>>,
 
-    /// Bounded sender for the synchronous pending queue.
-    /// `emit` blocks the caller when all `pending_queue_capacity` slots are full.
-    pending_tx: SyncSender<Box<dyn Event>>,
-    /// Receiver drained by `run()` on the calling thread.
-    pending_rx: Receiver<Box<dyn Event>>,
-    /// Best-effort count of events in the pending queue.
-    /// Incremented on `emit`; decremented after each event is dispatched by `run`.
-    pending_len: AtomicUsize,
+    /// Events queued via [`Self::emit`] / [`Self::emit_batch`] waiting to be
+    /// processed by the next [`Self::run`] call.
+    pending: VecDeque<Box<dyn Event>>,
 
     /// Results produced by synchronous `run()` and async `poll_productions()`.
     ///
@@ -137,7 +132,7 @@ impl Dispatcher {
     ///
     /// Returns [`rayon::ThreadPoolBuildError`] if the thread pool cannot be
     /// initialised (e.g. OS thread limit reached).
-    #[must_use = "returns Err(event) when the result channel is full — handle or discard explicitly"]
+    #[must_use = "returns Err if the thread pool cannot be built"]
     pub fn try_new() -> Result<Self, rayon::ThreadPoolBuildError> {
         let parallelism = std::thread::available_parallelism()
             .map_or(2, std::num::NonZero::get)
@@ -172,9 +167,8 @@ impl Dispatcher {
     }
 
     /// Full-control constructor: set both the rayon thread pool size and the
-    /// bounded pending (sync) queue capacity.
+    /// initial capacity hint for the pending event queue.
     ///
-    /// # Panics
     ///
     /// Panics if the rayon thread pool cannot be built (extremely rare).
     /// Use [`Self::try_with_config`] if you need fallible construction.
@@ -187,9 +181,8 @@ impl Dispatcher {
     /// Fallible variant of [`Self::with_config`].
     ///
     /// * `pool_size` — number of rayon worker threads.
-    /// * `pending_queue_capacity` — maximum number of events that can be queued via [`Self::emit`]
-    ///   before the caller blocks.  A value of `0` is treated as `1` by the underlying
-    ///   `mpsc::sync_channel`.
+    /// * `pending_initial_capacity` — initial allocation hint for the pending event queue. The
+    ///   queue grows automatically; this only affects the first allocation.
     ///
     /// # Errors
     ///
@@ -198,10 +191,10 @@ impl Dispatcher {
     #[must_use = "returns Err if the thread pool cannot be built"]
     pub fn try_with_config(
         pool_size: usize,
-        pending_queue_capacity: usize,
+        pending_initial_capacity: usize,
     ) -> Result<Self, rayon::ThreadPoolBuildError> {
         let (async_tx, async_rx) = mpsc::sync_channel(pool_size * 4);
-        let (pending_tx, pending_rx) = mpsc::sync_channel(pending_queue_capacity);
+        let pending = VecDeque::with_capacity(pending_initial_capacity);
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(pool_size)
             .panic_handler(|payload| {
@@ -220,9 +213,7 @@ impl Dispatcher {
             .build()?;
         Ok(Self {
             pipelines: HashMap::new(),
-            pending_tx,
-            pending_rx,
-            pending_len: AtomicUsize::new(0),
+            pending,
             productions: Vec::new(),
             async_tx,
             async_rx,
@@ -281,20 +272,10 @@ impl Dispatcher {
 
     /// Queue an event for processing on the next [`Self::run`] call.
     ///
-    /// # Back-pressure
-    ///
-    /// The pending queue is bounded (default: 1024 slots; configurable via
-    /// [`Self::with_config`]).  If the queue is full this method **blocks** the
-    /// caller until a slot becomes available (i.e. until [`Self::run`] drains
-    /// at least one event).  This prevents unbounded memory growth at the cost
-    /// of blocking the emitting thread under sustained load.
-    pub fn emit(&mut self, event: Box<dyn Event>) {
-        // `SyncSender::send` blocks until the slot is available (bounded back-pressure).
-        // This can only fail if the receiver end has been dropped, which is impossible
-        // because `pending_rx` is owned by `self` and lives as long as `self`.
-        let _ = self.pending_tx.send(event);
-        self.pending_len.fetch_add(1, Ordering::Relaxed);
-    }
+    /// Unlike a bounded channel, this never blocks — the queue grows
+    /// automatically.  Use [`Self::pending_count`] to monitor queue depth
+    /// and apply application-level back-pressure if needed.
+    pub fn emit(&mut self, event: Box<dyn Event>) { self.pending.push_back(event); }
 
     /// Queue multiple events for processing on the next [`Self::run`] call.
     ///
@@ -319,10 +300,7 @@ impl Dispatcher {
     /// assert_eq!(d.take_productions().len(), 3);
     /// ```
     pub fn emit_batch(&mut self, events: impl IntoIterator<Item = Box<dyn Event>>) {
-        for event in events {
-            let _ = self.pending_tx.send(event);
-            self.pending_len.fetch_add(1, Ordering::Relaxed);
-        }
+        self.pending.extend(events);
     }
 
     /// Process the event **immediately** on the calling thread, bypassing the queue.
@@ -455,8 +433,7 @@ impl Dispatcher {
     ///
     /// Call this once per egui frame before reading productions.
     pub fn run(&mut self) {
-        while let Ok(event) = self.pending_rx.try_recv() {
-            self.pending_len.fetch_sub(1, Ordering::Relaxed);
+        while let Some(event) = self.pending.pop_front() {
             self.dispatch(event);
         }
     }
@@ -521,7 +498,7 @@ impl Dispatcher {
     /// Returns the number of events currently queued for synchronous processing
     /// (i.e. emitted via [`Self::emit`] but not yet consumed by [`Self::run`]).
     #[must_use]
-    pub fn pending_count(&self) -> usize { self.pending_len.load(Ordering::Relaxed) }
+    pub fn pending_count(&self) -> usize { self.pending.len() }
 
     /// Returns the cumulative count of async **productions** silently dropped
     /// because the internal result channel was full.
@@ -564,7 +541,7 @@ impl std::fmt::Debug for Dispatcher {
         }
         f.debug_struct("Dispatcher")
             .field("pipelines", &KeySet(&self.pipelines))
-            .field("pending", &self.pending_len.load(Ordering::Relaxed))
+            .field("pending", &self.pending.len())
             .field("productions", &self.productions.len())
             .finish_non_exhaustive()
     }

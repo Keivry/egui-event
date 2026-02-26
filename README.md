@@ -133,7 +133,6 @@ match result {
         assert_eq!(try_extract!(ev.data(), i32).copied(), Some(15));
     }
     Flow::Drop => {}
-    _ => {} // required: Flow is #[non_exhaustive]
 }
 
 Use `FnProcess::new(closure)` for ad-hoc stages.  For reusable logic implement

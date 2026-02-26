@@ -34,6 +34,7 @@ pub enum DataType {
     U64(u64),
     U128(u128),
     Usize(usize),
+    Isize(isize),
 
     F32(f32),
     F64(f64),
@@ -154,6 +155,7 @@ impl EventPayload for DataType {
             DataType::U64(v) => v,
             DataType::U128(v) => v,
             DataType::Usize(v) => v,
+            DataType::Isize(v) => v,
             DataType::F32(v) => v,
             DataType::F64(v) => v,
             DataType::Str(v) => v,
@@ -175,12 +177,10 @@ impl EventPayload for DataType {
 
 // ── PartialEq ───────────────────────────────────────────────────────────────
 
-/// Structural equality for all variants except [`DataType::Custom`].
-///
-/// `Custom` wraps an `Arc<dyn Any + Send + Sync>` whose inner type is erased.
-/// Without knowing the concrete type there is no safe way to compare values, so
-/// `Custom == Custom` always returns `false`.  To compare custom payloads,
-/// downcast them with [`EventPayload::as_any`] and compare the concrete type.
+/// Structural equality for all variants.  `Custom` uses pointer identity
+/// ([`Arc::ptr_eq`]): two `Custom` values are equal iff they wrap the same
+/// `Arc` allocation.  To compare custom payloads by value, downcast them with
+/// [`EventPayload::as_any`] and compare the concrete type.
 impl PartialEq for DataType {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -197,12 +197,17 @@ impl PartialEq for DataType {
             (DataType::U64(a), DataType::U64(b)) => a == b,
             (DataType::U128(a), DataType::U128(b)) => a == b,
             (DataType::Usize(a), DataType::Usize(b)) => a == b,
+            (DataType::Isize(a), DataType::Isize(b)) => a == b,
             (DataType::F32(a), DataType::F32(b)) => a == b,
             (DataType::F64(a), DataType::F64(b)) => a == b,
             (DataType::Str(a), DataType::Str(b)) => a == b,
             (DataType::Complex(a), DataType::Complex(b)) => a == b,
-            // Custom: type-erased; cannot compare without knowing the concrete type.
-            (DataType::Custom(_), DataType::Custom(_)) => false,
+            // Custom: compare by pointer identity (Arc::ptr_eq).
+            // Two Custom values wrapping the same Arc are considered equal;
+            // two distinct Arcs are not, even if their contents happen to be
+            // equivalent.  There is no safe way to compare the inner values
+            // without knowing the concrete type.
+            (DataType::Custom(a), DataType::Custom(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -245,6 +250,9 @@ impl From<u128> for DataType {
 }
 impl From<usize> for DataType {
     fn from(v: usize) -> Self { DataType::Usize(v) }
+}
+impl From<isize> for DataType {
+    fn from(v: isize) -> Self { DataType::Isize(v) }
 }
 impl From<f32> for DataType {
     fn from(v: f32) -> Self { DataType::F32(v) }
