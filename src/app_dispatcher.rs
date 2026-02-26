@@ -25,13 +25,13 @@
 //!
 //! ```rust
 //! use egui_event::{
+//!     app_process::FnAppProcess,
+//!     basic_event::BasicEvent,
+//!     fn_process::FnProcess,
 //!     AppDispatcher,
 //!     AppPipeline,
 //!     Flow,
 //!     Pipeline,
-//!     app_process::FnAppProcess,
-//!     basic_event::BasicEvent,
-//!     fn_process::FnProcess,
 //! };
 //!
 //! const EV_PURE: u64 = 1;
@@ -67,7 +67,7 @@
 //! ```
 
 use {
-    crate::{AppPipeline, Event, EventId, Flow, pipeline::Pipeline},
+    crate::{pipeline::Pipeline, AppPipeline, Event, EventId, Flow},
     std::{
         collections::{HashMap, VecDeque},
         fmt::Debug,
@@ -107,6 +107,8 @@ pub struct AppDispatcher<App> {
     slots: HashMap<EventId, Slot<App>>,
     pending: VecDeque<Box<dyn Event>>,
     productions: Vec<Box<dyn Event>>,
+    /// Count of events dropped because no pipeline was registered.
+    dropped_events: u64,
 }
 
 impl<App: Debug> Debug for AppDispatcher<App> {
@@ -125,6 +127,7 @@ impl<App: Debug> Default for AppDispatcher<App> {
             slots: HashMap::new(),
             pending: VecDeque::new(),
             productions: Vec::new(),
+            dropped_events: 0,
         }
     }
 }
@@ -144,6 +147,7 @@ impl<App: Debug> AppDispatcher<App> {
             slots: HashMap::with_capacity(capacity),
             pending: VecDeque::new(),
             productions: Vec::new(),
+            dropped_events: 0,
         }
     }
 
@@ -195,6 +199,49 @@ impl<App: Debug> AppDispatcher<App> {
         self.pending.extend(events);
     }
 
+    /// Try to queue an event, returning it if the pending queue has reached `max_capacity`.
+    ///
+    /// Provides explicit back-pressure: when the pending queue contains `max_capacity` or
+    /// more events, the event is returned as `Err(event)` so the caller can decide how to
+    /// handle it (retry, drop, log, etc.).
+    ///
+    /// # Example
+    /// ```rust
+    /// use egui_event::{AppDispatcher, AppPipeline, Flow, Pipeline,
+    ///     app_process::FnAppProcess, basic_event::BasicEvent, fn_process::FnProcess};
+    ///
+    /// #[derive(Debug, Default)]
+    /// struct MyApp;
+    ///
+    /// let mut d: AppDispatcher<MyApp> = AppDispatcher::new();
+    /// let mut p = Pipeline::new();
+    /// p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
+    /// d.register(1, p);
+    ///
+    /// const MAX: usize = 3;
+    ///
+    /// // Returns Ok(()) while under capacity
+    /// assert!(d.emit_try(Box::new(BasicEvent::new(1, 0_i32)), MAX).is_ok());
+    /// assert!(d.emit_try(Box::new(BasicEvent::new(1, 1_i32)), MAX).is_ok());
+    /// assert!(d.emit_try(Box::new(BasicEvent::new(1, 2_i32)), MAX).is_ok());
+    ///
+    /// // Returns Err(event) when at capacity
+    /// let rejected = d.emit_try(Box::new(BasicEvent::new(1, 99_i32)), MAX);
+    /// assert!(rejected.is_err());
+    /// ```
+    pub fn emit_try(
+        &mut self,
+        event: Box<dyn Event>,
+        max_capacity: usize,
+    ) -> Result<(), Box<dyn Event>> {
+        if self.pending.len() >= max_capacity {
+            Err(event)
+        } else {
+            self.pending.push_back(event);
+            Ok(())
+        }
+    }
+
     /// Dispatch a single event **immediately** on the calling thread,
     /// bypassing the pending queue.
     ///
@@ -208,10 +255,10 @@ impl<App: Debug> AppDispatcher<App> {
             Some(Slot::Pure(p)) => p.run(event),
             Some(Slot::App(p)) => p.run(app, event),
             None => {
+                self.dropped_events += 1;
                 #[cfg(debug_assertions)]
                 eprintln!(
-                    "egui-event [DEBUG]: dispatch dropped event id={id} \
-                     — no pipeline registered"
+                    "egui-event [DEBUG]: dispatch dropped event id={id} \u{2014} no pipeline registered"
                 );
                 return;
             }
@@ -246,7 +293,43 @@ impl<App: Debug> AppDispatcher<App> {
     #[must_use]
     pub fn productions(&self) -> &[Box<dyn Event>] { &self.productions }
 
+    /// An iterator that drains productions, yielding each one.
+    pub fn drain_productions(&mut self) -> impl Iterator<Item = Box<dyn Event>> + '_ {
+        self.productions.drain(..)
+    }
+
     /// Returns the number of events waiting in the pending queue.
     #[must_use]
     pub fn pending_count(&self) -> usize { self.pending.len() }
+
+    /// Returns the cumulative count of events dropped because no pipeline was registered.
+    #[must_use]
+    pub fn dropped_events(&self) -> u64 { self.dropped_events }
+
+    /// Reset the [`Self::dropped_events`] counter to zero.
+    pub fn reset_dropped_events(&mut self) { self.dropped_events = 0; }
+
+    // ── Pending queue management ───────────────────────────────────────────
+
+    /// Clear all pending events without processing them.
+    pub fn clear_pending(&mut self) { self.pending.clear(); }
+
+    /// Shrink the capacity of internal event buffers to fit their current contents.
+    ///
+    /// Releases excess capacity from the pending queue and productions buffer.
+    /// The pipeline slot map is **not** shrunk, as it is typically stable after
+    /// initial setup.  Call [`Self::reserve_pipelines`] to pre-size it.
+    pub fn shrink_to_fit(&mut self) {
+        self.pending.shrink_to_fit();
+        self.productions.shrink_to_fit();
+    }
+
+    /// Reserve capacity for at least `additional` more pending events.
+    pub fn reserve_pending(&mut self, additional: usize) { self.pending.reserve(additional); }
+
+    /// Pre-allocate capacity for pipeline registrations.
+    pub fn reserve_pipelines(&mut self, additional: usize) { self.slots.reserve(additional); }
+
+    /// An iterator that yields each pending event by reference.
+    pub fn pending_iter(&self) -> impl Iterator<Item = &Box<dyn Event>> { self.pending.iter() }
 }

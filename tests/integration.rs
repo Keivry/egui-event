@@ -485,3 +485,145 @@ fn dispatcher_registered_ids() {
     d.unregister(EV_ADD);
     assert_eq!(d.registered_ids().count(), 1);
 }
+
+// ── Dispatcher::dropped_events counter ───────────────────────────────────────
+
+#[test]
+fn dispatcher_dropped_events_counter() {
+    let mut d = Dispatcher::new();
+    d.register(EV_ADD, make_add_pipeline());
+
+    // Emit to unregistered event ID
+    d.emit(Box::new(BasicEvent::new(999, 0_i32)));
+    d.run();
+
+    assert_eq!(d.dropped_events(), 1);
+
+    // Dispatch to unregistered event ID
+    d.dispatch(Box::new(BasicEvent::new(998, 0_i32)));
+    assert_eq!(d.dropped_events(), 2);
+
+    // Reset counter
+    d.reset_dropped_events();
+    assert_eq!(d.dropped_events(), 0);
+}
+
+// ── Dispatcher::emit_try ───────────────────────────────────────────────────
+
+#[test]
+fn dispatcher_emit_try_backpressure() {
+    let mut d = Dispatcher::new();
+    d.register(EV_ADD, make_add_pipeline());
+
+    // emit_try succeeds when under capacity
+    let result = d.emit_try(Box::new(BasicEvent::new(EV_ADD, 1_i32)), 10);
+    assert!(result.is_ok());
+    assert_eq!(d.pending_count(), 1);
+
+    // Fill up to capacity
+    for i in 0..9 {
+        let _ = d.emit_try(Box::new(BasicEvent::new(EV_ADD, i)), 10);
+    }
+    assert_eq!(d.pending_count(), 10);
+
+    // emit_try fails when at capacity
+    let result = d.emit_try(Box::new(BasicEvent::new(EV_ADD, 99_i32)), 10);
+    assert!(result.is_err());
+    assert_eq!(d.pending_count(), 10); // Not added
+}
+
+// ── Dispatcher::clear_pending ───────────────────────────────────────────────
+
+#[test]
+fn dispatcher_clear_pending() {
+    let mut d = Dispatcher::new();
+    d.register(EV_ADD, make_add_pipeline());
+
+    d.emit(Box::new(BasicEvent::new(EV_ADD, 1_i32)));
+    d.emit(Box::new(BasicEvent::new(EV_ADD, 2_i32)));
+    assert_eq!(d.pending_count(), 2);
+
+    d.clear_pending();
+    assert_eq!(d.pending_count(), 0);
+
+    d.run();
+    assert_eq!(d.take_productions().len(), 0);
+}
+
+// ── Dispatcher::drain_productions ───────────────────────────────────────────
+
+#[test]
+fn dispatcher_drain_productions() {
+    let mut d = Dispatcher::new();
+    d.register(EV_ADD, make_add_pipeline());
+
+    d.emit(Box::new(BasicEvent::new(EV_ADD, 1_i32)));
+    d.emit(Box::new(BasicEvent::new(EV_ADD, 2_i32)));
+    d.run();
+
+    let mut count = 0;
+    for ev in d.drain_productions() {
+        count += 1;
+        let _ = try_extract!(ev.data(), i32);
+    }
+    assert_eq!(count, 2);
+    assert_eq!(d.productions().len(), 0);
+}
+
+// ── Dispatcher::shrink_to_fit ─────────────────────────────────────────────────
+
+#[test]
+fn dispatcher_shrink_to_fit() {
+    let mut d = Dispatcher::new();
+    d.register(EV_ADD, make_add_pipeline());
+
+    // Emit many events to grow the buffer
+    for i in 0..100 {
+        d.emit(Box::new(BasicEvent::new(EV_ADD, i)));
+    }
+    d.run();
+    let _ = d.take_productions();
+
+    // Shrink should not panic
+    d.shrink_to_fit();
+}
+
+// ── Dispatcher::reserve_pipelines ─────────────────────────────────────────────
+
+#[test]
+fn dispatcher_reserve_pipelines() {
+    let mut d = Dispatcher::new();
+    d.reserve_pipelines(100);
+
+    for i in 0..100 {
+        d.register(i, make_add_pipeline());
+    }
+    assert_eq!(d.registered_ids().count(), 100);
+}
+
+// ── Dispatcher::pending_iter ──────────────────────────────────────────────────
+
+#[test]
+fn dispatcher_pending_iter() {
+    let mut d = Dispatcher::new();
+    d.register(EV_ADD, make_add_pipeline());
+
+    d.emit(Box::new(BasicEvent::new(EV_ADD, 1_i32)));
+    d.emit(Box::new(BasicEvent::new(EV_ADD, 2_i32)));
+
+    let ids: Vec<u64> = d.pending_iter().map(|ev| ev.id()).collect();
+    assert_eq!(ids, vec![EV_ADD, EV_ADD]);
+}
+
+// ── Dispatcher::reserve_pending ───────────────────────────────────────────────
+
+#[test]
+fn dispatcher_reserve_pending() {
+    let mut d = Dispatcher::new();
+    d.reserve_pending(100);
+
+    for i in 0..50 {
+        d.emit(Box::new(BasicEvent::new(EV_ADD, i)));
+    }
+    assert_eq!(d.pending_count(), 50);
+}

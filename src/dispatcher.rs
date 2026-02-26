@@ -108,6 +108,10 @@ pub struct Dispatcher {
     /// Visible via [`Self::lost_productions`].
     lost_productions: Arc<AtomicU64>,
 
+    /// Count of events dropped because no pipeline was registered.
+    /// Visible via [`Self::dropped_events`].
+    dropped_events: Arc<AtomicU64>,
+
     /// Optional egui context for automatic repaint requests.
     /// Set via [`Self::set_egui_context`] when the `egui` feature is enabled.
     #[cfg(feature = "egui")]
@@ -219,6 +223,7 @@ impl Dispatcher {
             async_rx,
             pool,
             lost_productions: Arc::new(AtomicU64::new(0)),
+            dropped_events: Arc::new(AtomicU64::new(0)),
             #[cfg(feature = "egui")]
             egui_ctx: None,
         })
@@ -303,6 +308,57 @@ impl Dispatcher {
         self.pending.extend(events);
     }
 
+    /// Try to queue an event, returning it if the pending queue has reached `max_capacity`.
+    ///
+    /// Unlike [`Self::emit`], this method provides explicit back-pressure: when
+    /// the pending queue contains `max_capacity` or more events, the event is
+    /// returned as `Err(event)` so the caller can decide how to handle it.
+    ///
+    /// # Example
+    /// ```rust
+    /// use egui_event::{Dispatcher, Flow, Pipeline, basic_event::BasicEvent, fn_process::FnProcess};
+    ///
+    /// let mut d = Dispatcher::new();
+    /// let mut p = Pipeline::new();
+    /// p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
+    /// d.register(1, p);
+    ///
+    /// // Set a maximum pending capacity of 10 events
+    /// const MAX_PENDING: usize = 10;
+    ///
+    /// // emit_try returns Ok(()) when under capacity
+    /// let result = d.emit_try(Box::new(BasicEvent::new(1, 0_i32)), MAX_PENDING);
+    /// assert!(result.is_ok());
+    /// assert_eq!(d.pending_count(), 1); // 1 event queued
+    ///
+    /// // Fill up to the limit (9 more brings total to MAX_PENDING)
+    /// for i in 0..MAX_PENDING - 1 {
+    ///     let _ = d.emit_try(Box::new(BasicEvent::new(1, i as i32)), MAX_PENDING);
+    /// }
+    /// assert_eq!(d.pending_count(), MAX_PENDING); // exactly at capacity
+    ///
+    /// // Queue is at capacity — next emit_try returns the event unchanged
+    /// let result = d.emit_try(Box::new(BasicEvent::new(1, 99_i32)), MAX_PENDING);
+    /// assert!(result.is_err());
+    /// ```
+    pub fn emit_try(
+        &mut self,
+        event: Box<dyn Event>,
+        max_capacity: usize,
+    ) -> Result<(), Box<dyn Event>> {
+        if self.pending.len() >= max_capacity {
+            Err(event)
+        } else {
+            self.pending.push_back(event);
+            Ok(())
+        }
+    }
+
+    /// Reserve capacity for at least `additional` more pending events.
+    ///
+    /// Call this before a known batch of events to avoid reallocations.
+    pub fn reserve_pending(&mut self, additional: usize) { self.pending.reserve(additional); }
+
     /// Process the event **immediately** on the calling thread, bypassing the queue.
     ///
     /// Unlike [`Self::emit`] + [`Self::run`], this never enqueues the event —
@@ -318,6 +374,7 @@ impl Dispatcher {
                 Flow::Drop => {}
             }
         } else {
+            self.dropped_events.fetch_add(1, Ordering::Relaxed);
             #[cfg(debug_assertions)]
             eprintln!(
                 "egui-event [DEBUG]: dispatch dropped event id={} \u{2014} no pipeline registered",
@@ -344,7 +401,8 @@ impl Dispatcher {
     /// the result channel.
     ///
     /// # No-pipeline behaviour
-    /// If no pipeline is registered for the event ID the event is dropped.  In
+    /// If no pipeline is registered for the event ID the event is dropped, the
+    /// [`dropped_events`](Self::dropped_events) counter is incremented, and in
     /// debug builds a warning is printed to `stderr`.
     ///
     /// # Panics in stages
@@ -418,9 +476,10 @@ impl Dispatcher {
             });
             Ok(())
         } else {
+            self.dropped_events.fetch_add(1, Ordering::Relaxed);
             #[cfg(debug_assertions)]
             eprintln!(
-                "egui-event [DEBUG]: try_emit_async dropped event id={} — no pipeline registered",
+                "egui-event [DEBUG]: try_emit_async dropped event id={} \u{2014} no pipeline registered",
                 event.id()
             );
             Ok(())
@@ -495,6 +554,16 @@ impl Dispatcher {
     #[must_use]
     pub fn productions(&self) -> &[Box<dyn Event>] { &self.productions }
 
+    /// An iterator that drains productions, yielding each one.
+    ///
+    /// Unlike [`Self::take_productions`], this returns an iterator instead of a Vec,
+    /// which can be more convenient when processing productions one at a time.
+    ///
+    /// The productions buffer is cleared after the iterator is consumed.
+    pub fn drain_productions(&mut self) -> impl Iterator<Item = Box<dyn Event>> + '_ {
+        self.productions.drain(..)
+    }
+
     /// Returns the number of events currently queued for synchronous processing
     /// (i.e. emitted via [`Self::emit`] but not yet consumed by [`Self::run`]).
     #[must_use]
@@ -525,6 +594,53 @@ impl Dispatcher {
 
     /// Reset the [`Self::lost_productions`] counter to zero.
     pub fn reset_lost_productions(&mut self) { self.lost_productions.store(0, Ordering::Relaxed); }
+
+    /// Returns the cumulative count of events dropped because no pipeline was registered.
+    ///
+    /// This counter tracks events dropped during both sync [`dispatch`](Self::dispatch)
+    /// and async [`try_emit_async`](Self::try_emit_async) when the event's ID has no
+    /// registered pipeline.
+    ///
+    /// # Ordering
+    ///
+    /// The counter uses [`Ordering::Relaxed`]: it is a best-effort diagnostic value.
+    /// Use [`Self::reset_dropped_events`] to reset.
+    #[must_use]
+    pub fn dropped_events(&self) -> u64 { self.dropped_events.load(Ordering::Relaxed) }
+
+    /// Reset the [`Self::dropped_events`] counter to zero.
+    pub fn reset_dropped_events(&mut self) { self.dropped_events.store(0, Ordering::Relaxed); }
+
+    // ── Pending queue management ───────────────────────────────────────────
+
+    /// Clear all pending events without processing them.
+    ///
+    /// This discards any events queued via [`Self::emit`] or [`Self::emit_batch`]
+    /// that have not yet been processed by [`Self::run`].
+    pub fn clear_pending(&mut self) { self.pending.clear(); }
+
+    /// Shrink the capacity of internal event buffers to fit their current contents.
+    ///
+    /// Releases excess capacity from the pending queue and productions buffer.
+    /// The pipeline registration map is **not** shrunk, as it is typically stable
+    /// after initial setup and rehashing it would be wasteful.  Call
+    /// [`Self::reserve_pipelines`] if you need to pre-size it.
+    pub fn shrink_to_fit(&mut self) {
+        self.pending.shrink_to_fit();
+        self.productions.shrink_to_fit();
+    }
+
+    /// Pre-allocate capacity for pipeline registrations.
+    ///
+    /// Call this before registering many pipelines to avoid repeated HashMap
+    /// rehashing.
+    pub fn reserve_pipelines(&mut self, additional: usize) { self.pipelines.reserve(additional); }
+
+    /// An iterator that yields each pending event by reference.
+    ///
+    /// Events are yielded in the order they would be processed by [`Self::run`].
+    /// This is useful for inspection without consuming the events.
+    pub fn pending_iter(&self) -> impl Iterator<Item = &Box<dyn Event>> { self.pending.iter() }
 }
 
 impl Default for Dispatcher {
