@@ -199,7 +199,9 @@ fn derive_non_clone_struct_compiles_and_works() {
 #[test]
 fn derive_struct_event_id_const_matches_instance() {
     // EVENT_ID must equal the value returned by id() on any instance.
-    let ev = LoginEvent { username: "dave".to_string() };
+    let ev = LoginEvent {
+        username: "dave".to_string(),
+    };
     assert_eq!(LoginEvent::EVENT_ID, ev.id());
 }
 
@@ -213,9 +215,12 @@ fn derive_struct_explicit_event_id_const() {
 #[test]
 fn derive_enum_variant_consts_match_instance_ids() {
     // Each VARIANT_ID const must equal the id() of an instance of that variant.
-    assert_eq!(UiAction::BUTTON_CLICKED_ID, UiAction::ButtonClicked("x".to_string()).id());
-    assert_eq!(UiAction::SLIDER_MOVED_ID,   UiAction::SliderMoved(0.0).id());
-    assert_eq!(UiAction::ADMIN_RESET_ID,    UiAction::AdminReset.id());
+    assert_eq!(
+        UiAction::BUTTON_CLICKED_ID,
+        UiAction::ButtonClicked("x".to_string()).id()
+    );
+    assert_eq!(UiAction::SLIDER_MOVED_ID, UiAction::SliderMoved(0.0).id());
+    assert_eq!(UiAction::ADMIN_RESET_ID, UiAction::AdminReset.id());
 }
 
 #[test]
@@ -234,14 +239,17 @@ fn derive_enum_event_id_is_first_variant() {
 fn derive_enum_consts_are_distinct() {
     // All three variant constants must be different values.
     assert_ne!(UiAction::BUTTON_CLICKED_ID, UiAction::SLIDER_MOVED_ID);
-    assert_ne!(UiAction::SLIDER_MOVED_ID,   UiAction::ADMIN_RESET_ID);
+    assert_ne!(UiAction::SLIDER_MOVED_ID, UiAction::ADMIN_RESET_ID);
     assert_ne!(UiAction::BUTTON_CLICKED_ID, UiAction::ADMIN_RESET_ID);
 }
 
 #[test]
 fn derive_struct_const_usable_in_match() {
     // Demonstrate the idiomatic usage: register / match without manual `const`.
-    let id: EventId = LoginEvent { username: String::new() }.id();
+    let id: EventId = LoginEvent {
+        username: String::new(),
+    }
+    .id();
     let matched = match id {
         LoginEvent::EVENT_ID => true,
         _ => false,

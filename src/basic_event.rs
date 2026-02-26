@@ -7,7 +7,7 @@ use crate::{Event, EventId, EventPayload, data::DataType};
 ///
 /// # Example
 /// ```rust
-/// use egui_event::{Event, try_extract, basic_event::BasicEvent};
+/// use egui_event::{Event, basic_event::BasicEvent, try_extract};
 ///
 /// let ev = BasicEvent::new(42, 100_i32);
 /// assert_eq!(ev.id(), 42);

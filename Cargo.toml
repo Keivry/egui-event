@@ -16,6 +16,7 @@ egui = { version = "0.33", default-features = false, optional = true }
 [dev-dependencies]
 egui-event-macros = { path = "egui-event-macros" }
 criterion = { version = "0.8", features = ["html_reports"] }
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 
 [features]
 macros = ["egui-event-macros"]
@@ -24,3 +25,39 @@ egui = ["dep:egui"]
 [[bench]]
 name = "dispatch"
 harness = false
+
+[[example]]
+name = "01_basic_sync"
+
+[[example]]
+name = "02_derive_event"
+required-features = ["macros"]
+
+[[example]]
+name = "03_pipeline_stages"
+
+[[example]]
+name = "04_async_dispatch"
+
+[[example]]
+name = "05_nested_pipeline"
+
+[[example]]
+name = "06_egui_counter"
+
+
+[[example]]
+name = "07_egui_form"
+
+
+[[example]]
+name = "08_egui_async_task"
+
+
+[[example]]
+name = "09_egui_panels"
+
+
+[[example]]
+name = "10_egui_derive_event"
+required-features = ["macros"]

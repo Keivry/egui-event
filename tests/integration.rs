@@ -1,15 +1,15 @@
 //! Integration tests for egui-event.
 
 use egui_event::{
-    basic_event::BasicEvent,
-    fn_process::FnProcess,
-    try_extract,
     DataType,
     Dispatcher,
     Event,
     EventPayload,
     Flow,
     Pipeline,
+    basic_event::BasicEvent,
+    fn_process::FnProcess,
+    try_extract,
 };
 
 // ── DataType ──────────────────────────────────────────────────────────────────
@@ -50,7 +50,6 @@ fn data_type_primitives() {
     assert_eq!(try_extract!(DataType::from(3_u32), u32).copied(), Some(3));
     assert_eq!(try_extract!(DataType::from(4_u64), u64).copied(), Some(4));
 }
-
 
 #[test]
 fn data_type_wrong_variant_returns_none() {
@@ -129,7 +128,9 @@ fn pipeline_pass_through() {
     p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
     let ev = BasicEvent::new(1, 0_i32);
     let out = p.run(Box::new(ev));
-    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    let Flow::Continue(out) = out else {
+        panic!("expected Continue")
+    };
     assert_eq!(try_extract!(out.data(), i32).copied(), Some(0));
 }
 
@@ -143,7 +144,9 @@ fn pipeline_transform() {
     })));
 
     let out = p.run(Box::new(BasicEvent::new(1, 5_i32)));
-    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    let Flow::Continue(out) = out else {
+        panic!("expected Continue")
+    };
     assert_eq!(try_extract!(out.data(), i32).copied(), Some(15));
 }
 
@@ -159,7 +162,9 @@ fn pipeline_break_stops_early() {
     })));
 
     let out = p.run(Box::new(BasicEvent::new(1, 0_i32)));
-    let Flow::Break(out) = out else { panic!("expected Break") };
+    let Flow::Break(out) = out else {
+        panic!("expected Break")
+    };
     assert_eq!(try_extract!(out.data(), i32).copied(), Some(99));
 }
 
@@ -175,7 +180,9 @@ fn pipeline_drop_returns_none() {
 fn pipeline_empty_passes_through() {
     let p = Pipeline::new();
     let out = p.run(Box::new(BasicEvent::new(5, 3_i32)));
-    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    let Flow::Continue(out) = out else {
+        panic!("expected Continue")
+    };
     assert_eq!(try_extract!(out.data(), i32).copied(), Some(3));
 }
 
@@ -195,7 +202,9 @@ fn pipeline_multiple_stages_in_order() {
 
     // 3 * 2 + 1 = 7
     let out = p.run(Box::new(BasicEvent::new(1, 3_i32)));
-    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    let Flow::Continue(out) = out else {
+        panic!("expected Continue")
+    };
     assert_eq!(try_extract!(out.data(), i32).copied(), Some(7));
 }
 // ── Dispatcher (sync) ─────────────────────────────────────────────────────────
@@ -408,7 +417,9 @@ fn nested_pipeline_as_stage() {
 
     // (2 + 1) * 3 = 9
     let out = outer.run(Box::new(BasicEvent::new(1, 2_i32)));
-    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    let Flow::Continue(out) = out else {
+        panic!("expected Continue")
+    };
     assert_eq!(try_extract!(out.data(), i32).copied(), Some(9));
 }
 
@@ -444,7 +455,9 @@ fn pipeline_clear_stages() {
     assert_eq!(p.stage_count(), 0);
     // After clear the pipeline runs as a pass-through (no stages).
     let out = p.run(Box::new(BasicEvent::new(1, 7_i32)));
-    let Flow::Continue(out) = out else { panic!("expected Continue") };
+    let Flow::Continue(out) = out else {
+        panic!("expected Continue")
+    };
     assert_eq!(try_extract!(out.data(), i32).copied(), Some(7));
 }
 

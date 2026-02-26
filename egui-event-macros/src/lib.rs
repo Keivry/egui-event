@@ -2,7 +2,7 @@ use {
     proc_macro::TokenStream,
     proc_macro2::{Ident, Span, TokenStream as TokenStream2},
     quote::quote,
-    syn::{parse_macro_input, Data, DeriveInput, Fields, GenericParam, LitInt},
+    syn::{Data, DeriveInput, Fields, GenericParam, LitInt, parse_macro_input},
 };
 
 // ── FNV-1a hash ──────────────────────────────────────────────────────────────────────────────
@@ -29,14 +29,15 @@ fn to_screaming_snake(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
     for (i, &c) in chars.iter().enumerate() {
         if c.is_uppercase() && i > 0 {
-            // Insert underscore before uppercase unless the previous char was
-            // already an underscore or the next char is lowercase (avoids
-            // splitting acronyms like `HTTPSClient` → `HTTPS_CLIENT`).
+            // Insert an underscore before this uppercase letter when transitioning
+            // from a lowercase/digit run to uppercase, or from uppercase to a
+            // lowercase-starting word.  This handles common cases:
+            //   ButtonClicked  -> BUTTON_CLICKED
+            //   HTTPSClient    -> HTTPS_CLIENT
+            // Note: consecutive-acronym names like `XMLFoo` produce `XML_FOO`
+            // because the transition C->l triggers the split at the right boundary.
             let prev_is_lower = chars[i - 1].is_lowercase() || chars[i - 1].is_ascii_digit();
-            let next_is_lower = chars
-                .get(i + 1)
-                .map(|c| c.is_lowercase())
-                .unwrap_or(false);
+            let next_is_lower = chars.get(i + 1).map(|c| c.is_lowercase()).unwrap_or(false);
             if prev_is_lower || next_is_lower {
                 out.push('_');
             }
@@ -119,20 +120,23 @@ fn parse_event_id_attr(
 /// * `TypeName::EVENT_ID: EventId` — the struct's event ID.
 ///
 /// **Enum** — one constant per variant, plus a convenience alias:
-/// * `EnumName::EVENT_ID` — ID of the **first** variant (useful as a single
-///   pipeline registration key when all variants share one pipeline).
-/// * `EnumName::VARIANT_NAME_ID` — individual ID for each variant
-///   (variant name converted to `SCREAMING_SNAKE_CASE`).
+/// * `EnumName::EVENT_ID` — ID of the **first** variant (useful as a single pipeline registration
+///   key when all variants share one pipeline).
+/// * `EnumName::VARIANT_NAME_ID` — individual ID for each variant (variant name converted to
+///   `SCREAMING_SNAKE_CASE`).
 ///
 /// ```rust
-/// use egui_event_macros::Event;
-/// use egui_event::EventId;
+/// use {egui_event::EventId, egui_event_macros::Event};
 ///
 /// #[derive(Clone, Event)]
-/// pub struct LoginEvent { pub username: String }
+/// pub struct LoginEvent {
+///     pub username: String,
+/// }
 ///
 /// // Struct: single constant, matches id() on any instance.
-/// let ev = LoginEvent { username: "alice".to_string() };
+/// let ev = LoginEvent {
+///     username: "alice".to_string(),
+/// };
 /// assert_eq!(LoginEvent::EVENT_ID, ev.id());
 ///
 /// #[derive(Clone, Debug, Event)]
@@ -144,9 +148,12 @@ fn parse_event_id_attr(
 /// }
 ///
 /// // Enum: per-variant *_ID constants.
-/// assert_eq!(UiAction::BUTTON_CLICKED_ID, UiAction::ButtonClicked(String::new()).id());
-/// assert_eq!(UiAction::SLIDER_MOVED_ID,   UiAction::SliderMoved(0.0).id());
-/// assert_eq!(UiAction::ADMIN_RESET_ID,    999);
+/// assert_eq!(
+///     UiAction::BUTTON_CLICKED_ID,
+///     UiAction::ButtonClicked(String::new()).id()
+/// );
+/// assert_eq!(UiAction::SLIDER_MOVED_ID, UiAction::SliderMoved(0.0).id());
+/// assert_eq!(UiAction::ADMIN_RESET_ID, 999);
 /// // EVENT_ID is the first variant's ID.
 /// assert_eq!(UiAction::EVENT_ID, UiAction::BUTTON_CLICKED_ID);
 /// ```
@@ -250,24 +257,30 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
         }
 
         Data::Enum(data_enum) => {
-            // Build per-variant arms for id() and data().
-            let id_arms: Result<Vec<TokenStream2>, syn::Error> = data_enum
-                .variants
-                .iter()
-                .map(|v| {
-                    let v_ident = &v.ident;
-                    let qualified = format!("{}::{}", name_str, v_ident);
-                    let id = parse_event_id_attr(&v.attrs, &qualified, v_ident)?;
-                    Ok(quote! {
-                        Self::#v_ident { .. } => #id
-                    })
-                })
-                .collect();
-
-            let id_arms = match id_arms {
-                Ok(v) => v,
-                Err(e) => return e.to_compile_error().into(),
-            };
+            // Single pass over variants: compute id, id_arm, and variant_const
+            // together so parse_event_id_attr is called exactly once per variant.
+            let mut id_arms: Vec<TokenStream2> = Vec::with_capacity(data_enum.variants.len());
+            let mut variant_consts: Vec<TokenStream2> =
+                Vec::with_capacity(data_enum.variants.len());
+            for v in &data_enum.variants {
+                let v_ident = &v.ident;
+                let qualified = format!("{}::{}", name_str, v_ident);
+                let id = match parse_event_id_attr(&v.attrs, &qualified, v_ident) {
+                    Ok(v) => v,
+                    Err(e) => return e.to_compile_error().into(),
+                };
+                id_arms.push(quote! {
+                    Self::#v_ident { .. } => #id
+                });
+                // ButtonClicked -> BUTTON_CLICKED_ID
+                let const_name = format!("{}_ID", to_screaming_snake(&v_ident.to_string()));
+                let const_ident = Ident::new(&const_name, Span::call_site());
+                let doc = format!("Event ID for [`{name_str}::{v_ident}`].");
+                variant_consts.push(quote! {
+                    #[doc = #doc]
+                    pub const #const_ident: ::egui_event::EventId = #id;
+                });
+            }
 
             // data() arms — all variants return `self as &dyn EventPayload`.
             //
@@ -299,31 +312,8 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
                 })
                 .collect();
 
-            // Build per-variant associated constants: VARIANT_NAME_ID.
-            let variant_consts: Result<Vec<TokenStream2>, syn::Error> = data_enum
-                .variants
-                .iter()
-                .map(|v| {
-                    let v_ident = &v.ident;
-                    let qualified = format!("{}::{}", name_str, v_ident);
-                    let id = parse_event_id_attr(&v.attrs, &qualified, v_ident)?;
-                    // ButtonClicked -> BUTTON_CLICKED_ID
-                    let const_name = format!("{}_ID", to_screaming_snake(&v_ident.to_string()));
-                    let const_ident = Ident::new(&const_name, Span::call_site());
-                    let doc = format!("Event ID for [`{name_str}::{v_ident}`].");
-                    Ok(quote! {
-                        #[doc = #doc]
-                        pub const #const_ident: ::egui_event::EventId = #id;
-                    })
-                })
-                .collect();
-            let variant_consts = match variant_consts {
-                Ok(v) => v,
-                Err(e) => return e.to_compile_error().into(),
-            };
-
             // Determine the "primary" EVENT_ID for the enum as a whole.
-            // We use the smallest variant id (first in source order) so there is
+            // We use the **first variant in source order** so there is
             // always a single stable constant callers can use to register a pipeline.
             // The per-variant *_ID constants are used for matching productions.
             let first_variant = data_enum.variants.first().unwrap();
@@ -388,7 +378,7 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
         _ => {
             return syn::Error::new_spanned(
                 name,
-                "#[derive(Event)] is only supported on structs and enums, not unions"
+                "#[derive(Event)] is only supported on structs and enums, not unions",
             )
             .to_compile_error()
             .into();

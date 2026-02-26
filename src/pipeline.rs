@@ -56,8 +56,10 @@ impl Pipeline {
 
     /// Run the pipeline, returning the [`Flow`] produced by the last deciding stage.
     ///
-    /// * [`Flow::Continue`] — all stages passed the event through; the inner event is the final production.
-    /// * [`Flow::Break`]    — a stage stopped the pipeline early; the inner event is the production.
+    /// * [`Flow::Continue`] — all stages passed the event through; the inner event is the final
+    ///   production.
+    /// * [`Flow::Break`]    — a stage stopped the pipeline early; the inner event is the
+    ///   production.
     /// * [`Flow::Drop`]     — a stage discarded the event; no production.
     ///
     /// Both `Continue` and `Break` carry a production.  Callers that only need the
@@ -70,10 +72,10 @@ impl Pipeline {
     /// p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
     ///
     /// match p.run(Box::new(BasicEvent::new(1, 0_i32))) {
-///     Flow::Continue(ev) | Flow::Break(ev) => { /* use ev */ }
-///     Flow::Drop => {}
-///     _ => {}
-/// }
+    ///     Flow::Continue(ev) | Flow::Break(ev) => { /* use ev */ }
+    ///     Flow::Drop => {}
+    ///     _ => {}
+    /// }
     /// ```
     #[must_use]
     pub fn run(&self, source: Box<dyn Event>) -> Flow {
@@ -93,7 +95,5 @@ impl Process for Pipeline {
     /// When used as a nested stage, the inner pipeline's result propagates
     /// outward unchanged: `Continue` passes the event on, `Break` stops the
     /// enclosing pipeline immediately, `Drop` discards the event.
-    fn process(&self, source: Box<dyn Event>) -> Flow {
-        self.run(source)
-    }
+    fn process(&self, source: Box<dyn Event>) -> Flow { self.run(source) }
 }

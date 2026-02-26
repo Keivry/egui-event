@@ -134,7 +134,8 @@ impl EventPayload for DataType {
     /// * Primitive variants — returns a reference to the primitive.
     /// * `Complex` — returns a reference to the `Vec<DataType>`.
     /// * `None`    — returns `&()` so `try_extract!(data, ())` tests for no-data payload.
-    /// * `Str(s)`  — returns `&String`.  Use `try_extract!(data, String)` to downcast.
+    /// * `Str(s)`  — returns `&String`.  Use `try_extract!(data, str)` to get `&str` directly
+    ///   (preferred), or `try_extract!(data, String)` if you need a `&String`.
     fn as_any(&self) -> &dyn Any {
         match self {
             DataType::Custom(v) => v.as_ref(),
