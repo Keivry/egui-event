@@ -627,3 +627,106 @@ fn dispatcher_reserve_pending() {
     }
     assert_eq!(d.pending_count(), 50);
 }
+
+// ── Panic recovery (catch_unwind) ────────────────────────────────────────────
+
+/// A pipeline stage that always panics with a known message.
+fn make_panicking_pipeline(_ev_out: u64) -> Pipeline {
+    let mut p = Pipeline::new();
+    p.add_stage(Box::new(FnProcess::new(move |_ev| {
+        panic!("deliberate test panic");
+        #[allow(unreachable_code)]
+        Flow::Continue(Box::new(BasicEvent::new(_ev_out, 0_i32)))
+    })));
+    p
+}
+
+#[test]
+fn dispatcher_dispatch_panic_does_not_crash() {
+    // A panicking pipeline stage must not propagate out of dispatch().
+    let mut d = Dispatcher::new();
+    d.register(EV_ADD, make_panicking_pipeline(EV_OUT));
+
+    // This must not unwind past dispatch().
+    d.dispatch(Box::new(BasicEvent::new(EV_ADD, 1_i32)));
+
+    // No production should have been emitted (the panic aborted the pipeline).
+    assert_eq!(d.take_productions().len(), 0);
+
+    // The dispatcher must still be usable after the caught panic.
+    d.register(EV_ADD, make_add_pipeline());
+    d.dispatch(Box::new(BasicEvent::new(EV_ADD, 5_i32)));
+    let prods = d.take_productions();
+    assert_eq!(prods.len(), 1);
+    assert_eq!(try_extract!(prods[0].data(), i32).copied(), Some(15));
+}
+
+#[test]
+fn dispatcher_run_panic_does_not_crash() {
+    // Panics inside run() (via the pending queue) must also be caught.
+    let mut d = Dispatcher::new();
+    d.register(EV_ADD, make_panicking_pipeline(EV_OUT));
+
+    d.emit(Box::new(BasicEvent::new(EV_ADD, 1_i32)));
+    d.run(); // must not panic
+
+    assert_eq!(d.take_productions().len(), 0);
+
+    // Dispatcher remains usable.
+    d.unregister(EV_ADD);
+    d.register(EV_ADD, make_add_pipeline());
+    d.emit(Box::new(BasicEvent::new(EV_ADD, 3_i32)));
+    d.run();
+    let prods = d.take_productions();
+    assert_eq!(prods.len(), 1);
+    assert_eq!(try_extract!(prods[0].data(), i32).copied(), Some(13));
+}
+
+#[test]
+fn app_dispatcher_dispatch_panic_does_not_crash() {
+    use egui_event::{AppDispatcher, AppPipeline, app_process::FnAppProcess};
+
+    #[derive(Debug, Default)]
+    struct TestApp {
+        counter: i32,
+    }
+
+    let mut d: AppDispatcher<TestApp> = AppDispatcher::new();
+
+    // Pure pipeline that panics.
+    let mut pure_p = Pipeline::new();
+    pure_p.add_stage(Box::new(FnProcess::new(|_ev| {
+        panic!("pure panic");
+        #[allow(unreachable_code)]
+        Flow::Drop
+    })));
+    d.register(EV_ADD, pure_p);
+
+    // App pipeline that panics.
+    let mut app_p: AppPipeline<TestApp> = AppPipeline::new();
+    app_p.add_stage(Box::new(FnAppProcess::new(|app: &mut TestApp, _ev| {
+        app.counter += 1; // mutate before panic
+        panic!("app panic");
+        #[allow(unreachable_code)]
+        Flow::Drop
+    })));
+    d.register_app(EV_OUT, app_p);
+
+    let mut app = TestApp::default();
+
+    // Pure panic — must not propagate.
+    d.dispatch(&mut app, Box::new(BasicEvent::new(EV_ADD, 0_i32)));
+    assert_eq!(d.take_productions().len(), 0);
+
+    // App panic — must not propagate.
+    d.dispatch(&mut app, Box::new(BasicEvent::new(EV_OUT, 0_i32)));
+    assert_eq!(d.take_productions().len(), 0);
+
+    // Dispatcher must still be usable after both panics.
+    d.unregister(EV_ADD);
+    let mut ok_p = Pipeline::new();
+    ok_p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
+    d.register(EV_ADD, ok_p);
+    d.dispatch(&mut app, Box::new(BasicEvent::new(EV_ADD, 0_i32)));
+    assert_eq!(d.take_productions().len(), 1);
+}

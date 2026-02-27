@@ -177,10 +177,21 @@ impl EventPayload for DataType {
 
 // ── PartialEq ───────────────────────────────────────────────────────────────
 
-/// Structural equality for all variants.  `Custom` uses pointer identity
-/// ([`Arc::ptr_eq`]): two `Custom` values are equal iff they wrap the same
-/// `Arc` allocation.  To compare custom payloads by value, downcast them with
-/// [`EventPayload::as_any`] and compare the concrete type.
+/// Structural equality for all variants.
+///
+/// # Floating-point caveat
+///
+/// `F32` and `F64` comparisons use the built-in `==` operator, which means
+/// `NaN != NaN` per IEEE 754.  If you need total-order comparison for
+/// floating-point payloads, downcast via [`EventPayload::as_any`] and compare
+/// with [`f32::total_cmp`] / [`f64::total_cmp`] yourself.
+///
+/// # `Custom` variant
+///
+/// `Custom` uses pointer identity ([`Arc::ptr_eq`]): two `Custom` values are
+/// equal iff they wrap the same `Arc` allocation.  To compare custom payloads
+/// by value, downcast them with [`EventPayload::as_any`] and compare the
+/// concrete type.
 impl PartialEq for DataType {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {

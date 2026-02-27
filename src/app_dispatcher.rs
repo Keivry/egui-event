@@ -25,13 +25,13 @@
 //!
 //! ```rust
 //! use egui_event::{
-//!     app_process::FnAppProcess,
-//!     basic_event::BasicEvent,
-//!     fn_process::FnProcess,
 //!     AppDispatcher,
 //!     AppPipeline,
 //!     Flow,
 //!     Pipeline,
+//!     app_process::FnAppProcess,
+//!     basic_event::BasicEvent,
+//!     fn_process::FnProcess,
 //! };
 //!
 //! const EV_PURE: u64 = 1;
@@ -67,10 +67,11 @@
 //! ```
 
 use {
-    crate::{pipeline::Pipeline, AppPipeline, Event, EventId, Flow},
+    crate::{AppPipeline, Event, EventId, Flow, pipeline::Pipeline},
     std::{
         collections::{HashMap, VecDeque},
         fmt::Debug,
+        panic::AssertUnwindSafe,
     },
 };
 
@@ -207,8 +208,15 @@ impl<App: Debug> AppDispatcher<App> {
     ///
     /// # Example
     /// ```rust
-    /// use egui_event::{AppDispatcher, AppPipeline, Flow, Pipeline,
-    ///     app_process::FnAppProcess, basic_event::BasicEvent, fn_process::FnProcess};
+    /// use egui_event::{
+    ///     AppDispatcher,
+    ///     AppPipeline,
+    ///     Flow,
+    ///     Pipeline,
+    ///     app_process::FnAppProcess,
+    ///     basic_event::BasicEvent,
+    ///     fn_process::FnProcess,
+    /// };
     ///
     /// #[derive(Debug, Default)]
     /// struct MyApp;
@@ -247,13 +255,51 @@ impl<App: Debug> AppDispatcher<App> {
     ///
     /// The production (if any) is available via
     /// [`take_productions`](Self::take_productions) before this method returns.
+    ///
+    /// # Panic safety
+    ///
+    /// Pipeline stages are wrapped in [`std::panic::catch_unwind`].  If a stage
+    /// panics, the panic is caught and a debug diagnostic is printed (in debug
+    /// builds).  However, for **app pipelines** (`Slot::App`), the `&mut App`
+    /// reference may be left in an **inconsistent state** after a caught panic —
+    /// any mutations the panicking stage performed before the panic are **not**
+    /// rolled back.  Callers that use app pipelines with complex state should
+    /// consider validating `App` invariants after `run()` / `dispatch()`, or
+    /// designing stages so that state mutations are committed atomically at the
+    /// end of the stage.
     pub fn dispatch(&mut self, app: &mut App, event: Box<dyn Event>) {
         let id = event.id();
         // Run the pipeline and collect the flow before touching `self.productions`,
         // so we hold no borrow on `self.slots` when we push to `self.productions`.
         let flow = match self.slots.get(&id) {
-            Some(Slot::Pure(p)) => p.run(event),
-            Some(Slot::App(p)) => p.run(app, event),
+            Some(Slot::Pure(p)) => {
+                match std::panic::catch_unwind(AssertUnwindSafe(|| p.run(event))) {
+                    Ok(f) => f,
+                    Err(_payload) => {
+                        #[cfg(debug_assertions)]
+                        {
+                            let msg = crate::panic_message(&*_payload);
+                            eprintln!("egui-event [DEBUG]: sync pipeline stage panicked: {msg}");
+                        }
+                        return;
+                    }
+                }
+            }
+            Some(Slot::App(p)) => {
+                match std::panic::catch_unwind(AssertUnwindSafe(|| p.run(app, event))) {
+                    Ok(f) => f,
+                    Err(_payload) => {
+                        #[cfg(debug_assertions)]
+                        {
+                            let msg = crate::panic_message(&*_payload);
+                            eprintln!(
+                                "egui-event [DEBUG]: sync app pipeline stage panicked: {msg}"
+                            );
+                        }
+                        return;
+                    }
+                }
+            }
             None => {
                 self.dropped_events += 1;
                 #[cfg(debug_assertions)]
@@ -331,5 +377,7 @@ impl<App: Debug> AppDispatcher<App> {
     pub fn reserve_pipelines(&mut self, additional: usize) { self.slots.reserve(additional); }
 
     /// An iterator that yields each pending event by reference.
-    pub fn pending_iter(&self) -> impl Iterator<Item = &Box<dyn Event>> { self.pending.iter() }
+    pub fn pending_iter(&self) -> impl Iterator<Item = &dyn Event> {
+        self.pending.iter().map(|b| b.as_ref())
+    }
 }

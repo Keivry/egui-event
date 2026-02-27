@@ -212,3 +212,15 @@ macro_rules! try_extract {
         $data.as_any().downcast_ref::<$type>()
     };
 }
+
+/// Extract a human-readable message from a caught panic payload.
+///
+/// Used internally by [`Dispatcher`] and [`AppDispatcher`] to format panic
+/// diagnostics in `catch_unwind` handlers.
+pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("<non-string panic payload>")
+}

@@ -230,16 +230,16 @@ let prods = dispatcher.take_productions();
 assert_eq!(try_extract!(prods[0].data(), i32).copied(), Some(14));
 ```
 
-#### Constructors and back-pressure
+#### Constructors and initial queue capacity
 
-| Constructor | Pool size | Pending queue capacity |
-|-------------|-----------|------------------------|
+| Constructor | Pool size | Initial pending queue capacity |
+|-------------|-----------|-------------------------------|
 | `Dispatcher::new()` | `available_parallelism` | 1024 |
 | `Dispatcher::with_pool_size(n)` | `n` | 1024 |
 | `Dispatcher::with_config(pool, cap)` | `pool` | `cap` |
 
-`emit` **blocks** the caller when the pending queue is full (bounded
-back-pressure).  Tune the capacity with `with_config` to match your workload.
+The pending queue grows automatically — `emit` never blocks.  The capacity
+parameter is only an initial allocation hint for `VecDeque::with_capacity`.
 
 ### `try_extract!` macro
 
@@ -348,7 +348,7 @@ egui-event-macros = { version = "0.1" }
 cargo test
 ```
 
-34 integration tests + 19 macro_derive tests + 20 doctests cover:
+42 integration tests + 39 macro_derive tests + 22 doctests cover:
 
 - All `DataType` variants and `Complex`/`Custom` access
 - `Pipeline` flow control (`Continue`, `Break`, `Drop`, multi-stage ordering)
