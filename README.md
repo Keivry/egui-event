@@ -250,15 +250,13 @@ Use `str` as the type to extract string payloads as `Option<&str>` directly:
 use egui_event::{try_extract, Event, basic_event::BasicEvent};
 
 let ev = BasicEvent::new(1, 42_i32);
-let data = ev.data();         // bind before calling macro
-if let Some(n) = try_extract!(data, i32) {
+if let Some(n) = try_extract!(ev.data(), i32) {
     println!("got i32: {}", n);
 }
 
 // String payload — use `str` for &str directly
 let ev = BasicEvent::new(2, "hello");
-let data = ev.data();
-assert_eq!(try_extract!(data, str), Some("hello"));
+assert_eq!(try_extract!(ev.data(), str), Some("hello"));
 ```
 
 ### `AppProcess<App>` — main-thread app-aware stages

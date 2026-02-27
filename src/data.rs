@@ -126,6 +126,42 @@ impl Payload {
         }
         None
     }
+    /// Build a 2-element [`Payload::Composite`] from two values.
+    ///
+    /// Equivalent to `Payload::from((a, b))` but more explicit at call sites.
+    ///
+    /// # Example
+    /// ```rust
+    /// use egui_event::Payload;
+    ///
+    /// let p = Payload::pair(1_i32, "hello");
+    /// let (a, b) = p.as_pair::<i32, String>().unwrap();
+    /// assert_eq!(*a, 1);
+    /// assert_eq!(b, "hello");
+    /// ```
+    pub fn pair<A: Into<Payload>, B: Into<Payload>>(a: A, b: B) -> Self {
+        Payload::Composite(vec![a.into(), b.into()])
+    }
+
+    /// Build a 3-element [`Payload::Composite`] from three values.
+    ///
+    /// Equivalent to `Payload::from((a, b, c))` but more explicit at call sites.
+    ///
+    /// # Example
+    /// ```rust
+    /// use egui_event::Payload;
+    ///
+    /// let p = Payload::triple(1_i32, 2_i64, true);
+    /// let (a, b, c) = p.as_triple::<i32, i64, bool>().unwrap();
+    /// assert_eq!((*a, *b, *c), (1, 2, true));
+    /// ```
+    pub fn triple<A: Into<Payload>, B: Into<Payload>, C: Into<Payload>>(
+        a: A,
+        b: B,
+        c: C,
+    ) -> Self {
+        Payload::Composite(vec![a.into(), b.into(), c.into()])
+    }
 }
 
 impl EventPayload for Payload {

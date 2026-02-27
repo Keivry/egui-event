@@ -397,7 +397,7 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
 ///
 /// * Only **enums** are supported.
 /// * Every variant must carry `#[process(...)]`.
-/// * The enum itself must satisfy `Send + Sync + Debug` (required by `Process`).
+/// * The enum itself must satisfy `Send + Sync` (required by `Process`).
 ///
 /// # Example
 ///
@@ -632,21 +632,13 @@ fn derive_process_inner(
                             })
                             .collect();
                         let inline = expand_closure_inline(closure, &bind_ts, is_app)?;
-                        match is_app {
-                            true => {
-                                quote! {
-                                    Self::#v_ident(#(#bindings),*) => #inline
-                                }
-                            }
-                            false => {
-                                quote! {
-                                    Self::#v_ident(#(#bindings),*) => #inline
-                                }
-                            }
+                        quote! {
+                            Self::#v_ident(#(#bindings),*) => #inline
                         }
                     }
                 }
             }
+
             Fields::Named(fn_) => {
                 // Use the actual field names as bindings.
                 let field_names: Vec<&Ident> = fn_
@@ -670,17 +662,8 @@ fn derive_process_inner(
                         let bind_ts: Vec<TokenStream2> =
                             field_names.iter().map(|n| quote! { #n }).collect();
                         let inline = expand_closure_inline(closure, &bind_ts, is_app)?;
-                        match is_app {
-                            true => {
-                                quote! {
-                                    Self::#v_ident { #(#field_names),* } => #inline
-                                }
-                            }
-                            false => {
-                                quote! {
-                                    Self::#v_ident { #(#field_names),* } => #inline
-                                }
-                            }
+                        quote! {
+                            Self::#v_ident { #(#field_names),* } => #inline
                         }
                     }
                 }

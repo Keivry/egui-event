@@ -57,6 +57,18 @@ use {
     std::fmt::Debug,
 };
 
+// ── StageId ───────────────────────────────────────────────────────────────────
+
+/// Opaque identifier returned by [`AppPipeline::add_stage`].
+///
+/// Pass this to [`AppPipeline::remove_stage`] to remove a specific stage by
+/// identity rather than by position index.
+///
+/// `AppStageId` values are unique within a single [`AppPipeline`] instance but
+/// are **not** globally unique across different pipelines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AppStageId(u64);
+
 // ── Core trait ────────────────────────────────────────────────────────────────
 
 /// A processing stage with mutable access to application state.
@@ -148,11 +160,12 @@ pub trait AppProcess<App>: Debug {
 /// ```
 #[derive(Debug)]
 pub struct AppPipeline<App> {
-    stages: Vec<Box<dyn AppProcess<App>>>,
+    stages: Vec<(AppStageId, Box<dyn AppProcess<App>>)>,
+    next_id: u64,
 }
 
 impl<App> Default for AppPipeline<App> {
-    fn default() -> Self { Self { stages: Vec::new() } }
+    fn default() -> Self { Self { stages: Vec::new(), next_id: 0 } }
 }
 
 impl<App> AppPipeline<App> {
@@ -165,17 +178,28 @@ impl<App> AppPipeline<App> {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             stages: Vec::with_capacity(capacity),
+            next_id: 0,
         }
     }
 
-    /// Append a stage to the end of the pipeline.
-    pub fn add_stage(&mut self, stage: Box<dyn AppProcess<App>>) { self.stages.push(stage); }
+    /// Append a stage to the end of the pipeline and return its [`AppStageId`].
+    ///
+    /// The returned [`AppStageId`] can be used with [`Self::remove_stage`] to
+    /// remove this exact stage later.
+    pub fn add_stage(&mut self, stage: Box<dyn AppProcess<App>>) -> AppStageId {
+        let id = AppStageId(self.next_id);
+        self.next_id += 1;
+        self.stages.push((id, stage));
+        id
+    }
 
-    /// Remove and return the stage at `index`, or `None` if out of range.
+    /// Remove the stage identified by `id`, returning it on success.
+    ///
+    /// Returns `None` if no stage with the given `id` exists.
     #[must_use]
-    pub fn remove_stage(&mut self, index: usize) -> Option<Box<dyn AppProcess<App>>> {
-        if index < self.stages.len() {
-            Some(self.stages.remove(index))
+    pub fn remove_stage(&mut self, id: AppStageId) -> Option<Box<dyn AppProcess<App>>> {
+        if let Some(pos) = self.stages.iter().position(|(sid, _)| *sid == id) {
+            Some(self.stages.remove(pos).1)
         } else {
             None
         }
@@ -200,7 +224,7 @@ impl<App> AppPipeline<App> {
     #[must_use]
     pub fn run(&self, app: &mut App, source: Box<dyn Event>) -> Flow {
         let mut current = source;
-        for stage in &self.stages {
+        for (_, stage) in &self.stages {
             match stage.process(app, current) {
                 Flow::Continue(next) => current = next,
                 Flow::Break(ev) => return Flow::Break(ev),

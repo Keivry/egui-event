@@ -1,5 +1,6 @@
 mod data;
 mod dispatcher;
+mod event_queue;
 mod pipeline;
 
 pub mod app_dispatcher;
@@ -9,10 +10,10 @@ pub mod fn_process;
 
 pub use {
     app_dispatcher::AppDispatcher,
-    app_process::{AppPipeline, AppProcess, FnAppProcess},
+    app_process::{AppPipeline, AppProcess, AppStageId, FnAppProcess},
     data::Payload,
     dispatcher::Dispatcher,
-    pipeline::Pipeline,
+    pipeline::{Pipeline, StageId},
 };
 
 pub type EventId = u64;
@@ -156,9 +157,7 @@ pub trait Event: Send + Sync + 'static {
 /// A single processing stage in a [`Pipeline`].
 ///
 /// Must be `Send + Sync` so stages can be shared across threads.
-/// Implementing `Debug` is required to allow `Pipeline` and `Dispatcher`
-/// to be debuggable.
-pub trait Process: Send + Sync + std::fmt::Debug {
+pub trait Process: Send + Sync {
     #[must_use]
     fn process(&self, source: Box<dyn Event>) -> Flow;
 }
@@ -223,4 +222,58 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("<non-string panic payload>")
+}
+
+/// Construct a [`Payload`] from zero to four values.
+///
+/// This is a convenience macro for the most common `Payload` construction
+/// patterns, avoiding verbose `Payload::from(...)` calls.
+///
+/// # Forms
+///
+/// | Invocation | Equivalent |
+/// |---|---|
+/// | `payload!()` | `Payload::None` |
+/// | `payload!(val)` | `Payload::from(val)` |
+/// | `payload!(a, b)` | `Payload::from((a, b))` |
+/// | `payload!(a, b, c)` | `Payload::from((a, b, c))` |
+/// | `payload!(a, b, c, d)` | `Payload::from((a, b, c, d))` |
+///
+/// # Examples
+///
+/// ```rust
+/// use egui_event::{Payload, payload};
+///
+/// // Empty
+/// assert!(matches!(payload!(), Payload::None));
+///
+/// // Single value — matches the i32 variant
+/// assert!(matches!(payload!(42_i32), Payload::I32(42)));
+///
+/// // Pair
+/// let p = payload!(1_i32, 2_i64);
+/// let (a, b) = p.as_pair::<i32, i64>().unwrap();
+/// assert_eq!((*a, *b), (1, 2));
+///
+/// // Trailing comma is allowed
+/// let p = payload!(10_i32, 20_i32,);
+/// assert!(p.as_pair::<i32, i32>().is_some());
+/// ```
+#[macro_export]
+macro_rules! payload {
+    () => {
+        $crate::Payload::None
+    };
+    ($val:expr $(,)?) => {
+        $crate::Payload::from($val)
+    };
+    ($a:expr, $b:expr $(,)?) => {
+        $crate::Payload::from(($a, $b))
+    };
+    ($a:expr, $b:expr, $c:expr $(,)?) => {
+        $crate::Payload::from(($a, $b, $c))
+    };
+    ($a:expr, $b:expr, $c:expr, $d:expr $(,)?) => {
+        $crate::Payload::from(($a, $b, $c, $d))
+    };
 }

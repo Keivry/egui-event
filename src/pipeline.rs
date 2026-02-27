@@ -1,5 +1,15 @@
 use crate::{Event, Flow, Process};
 
+/// Opaque identifier returned by [`Pipeline::add_stage`].
+///
+/// Pass this to [`Pipeline::remove_stage`] to remove a specific stage by identity
+/// rather than by position index.
+///
+/// `StageId` values are unique within a single [`Pipeline`] instance but are
+/// **not** globally unique across different pipelines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct StageId(u64);
+
 /// A sequential chain of [`Process`] stages.
 ///
 /// Events flow through stages in insertion order.  Each stage returns a
@@ -19,9 +29,18 @@ use crate::{Event, Flow, Process};
 /// If this is unintentional, check [`is_empty`](Pipeline::is_empty) before registering.
 ///
 /// `Pipeline` itself implements [`Process`], so pipelines can be nested.
-#[derive(Default, Debug)]
+#[derive(Default)]
 pub struct Pipeline {
-    stages: Vec<Box<dyn Process>>,
+    stages: Vec<(StageId, Box<dyn Process>)>,
+    next_id: u64,
+}
+
+impl std::fmt::Debug for Pipeline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pipeline")
+            .field("stage_count", &self.stages.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Pipeline {
@@ -36,17 +55,30 @@ impl Pipeline {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             stages: Vec::with_capacity(capacity),
+            next_id: 0,
         }
     }
 
-    /// Append a processing stage.
-    pub fn add_stage(&mut self, stage: Box<dyn Process>) { self.stages.push(stage); }
+    /// Append a processing stage and return its [`StageId`].
+    ///
+    /// The returned [`StageId`] can be used with [`Self::remove_stage`] to
+    /// remove this exact stage later, regardless of how the stage list has
+    /// been modified in the meantime.
+    pub fn add_stage(&mut self, stage: Box<dyn Process>) -> StageId {
+        let id = StageId(self.next_id);
+        self.next_id += 1;
+        self.stages.push((id, stage));
+        id
+    }
 
-    /// Remove and return the stage at `index`, or `None` if out of range.
+    /// Remove the stage identified by `id`, returning it on success.
+    ///
+    /// Returns `None` if no stage with the given `id` exists (e.g. already
+    /// removed, or `id` from a different pipeline).
     #[must_use]
-    pub fn remove_stage(&mut self, index: usize) -> Option<Box<dyn Process>> {
-        if index < self.stages.len() {
-            Some(self.stages.remove(index))
+    pub fn remove_stage(&mut self, id: StageId) -> Option<Box<dyn Process>> {
+        if let Some(pos) = self.stages.iter().position(|(sid, _)| *sid == id) {
+            Some(self.stages.remove(pos).1)
         } else {
             None
         }
@@ -78,7 +110,7 @@ impl Pipeline {
     /// event and do not care which variant fired can match both arms together:
     ///
     /// ```rust
-    /// use egui_event::{Flow, Pipeline, basic_event::BasicEvent, fn_process::FnProcess};
+    /// use egui_event::{basic_event::BasicEvent, fn_process::FnProcess, Flow, Pipeline};
     ///
     /// let mut p = Pipeline::new();
     /// p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
@@ -91,7 +123,7 @@ impl Pipeline {
     #[must_use]
     pub fn run(&self, source: Box<dyn Event>) -> Flow {
         let mut current = source;
-        for stage in &self.stages {
+        for (_, stage) in &self.stages {
             match stage.process(current) {
                 Flow::Continue(next) => current = next,
                 Flow::Break(ev) => return Flow::Break(ev),

@@ -1,25 +1,24 @@
 use {
-    crate::{Event, EventId, Flow, pipeline::Pipeline},
+    crate::{Event, EventId, Flow, event_queue::EventQueue, pipeline::Pipeline},
     std::{
-        collections::{HashMap, VecDeque},
+        collections::HashMap,
         panic::AssertUnwindSafe,
         sync::{
             Arc,
             atomic::{AtomicU64, Ordering},
-            mpsc::{self, Receiver, SyncSender},
+            mpsc::{self, Receiver, Sender},
         },
     },
 };
 
 /// Lazily-initialised async runtime.
 ///
-/// Created on the first call to [`Dispatcher::emit_async`] or
-/// [`Dispatcher::try_emit_async`].  Until then no OS threads are spawned.
+/// Created on the first call to [`Dispatcher::emit_async`].
+/// Until then no OS threads are spawned.
 struct AsyncRuntime {
     pool: rayon::ThreadPool,
-    production_tx: SyncSender<Box<dyn Event>>,
+    production_tx: Sender<Box<dyn Event>>,
     production_rx: Receiver<Box<dyn Event>>,
-    lost_productions: Arc<AtomicU64>,
 }
 
 /// Event dispatcher.
@@ -32,8 +31,8 @@ struct AsyncRuntime {
 ///   [`rayon::ThreadPool`] so heavy pipelines do not block the egui frame loop. Productions are
 ///   collected lazily when [`Self::poll_productions`] or [`Self::take_productions`] is called.
 ///
-/// The thread pool is created **lazily** on the first call to [`Self::emit_async`] or
-/// [`Self::try_emit_async`].  If you never call those methods, no OS threads are spawned.
+/// The thread pool is created **lazily** on the first call to [`Self::emit_async`].
+/// If you never call that method, no OS threads are spawned.
 ///
 /// # Production ordering
 ///
@@ -42,20 +41,6 @@ struct AsyncRuntime {
 /// synchronous productions preserve emission order.  Async productions arrive whenever
 /// background workers finish; they are interleaved with sync productions only at
 /// [`Self::poll_productions`] call sites.
-///
-/// # Back-pressure for async dispatch
-///
-/// The internal channel is bounded (`pool_size * 4` slots).  It carries **results** from worker
-/// threads back to the calling thread.  When it is full a worker cannot deliver its production,
-/// so the production is silently discarded and [`Self::lost_productions`] is incremented.
-/// Call [`Self::poll_productions`] more frequently to drain the channel, or use
-/// [`Self::try_emit_async`] to detect back-pressure at the call site.
-///
-/// Note: back-pressure affects **result delivery** (worker → caller), not **event intake**
-/// (caller → worker).  Event intake always succeeds immediately — this method never blocks
-/// or returns an error.  However, production delivery is **not guaranteed**: if the result
-/// channel is full when a worker finishes, the production is silently dropped and
-/// [`Self::lost_productions`] is incremented.
 ///
 /// # Pipeline composition
 ///
@@ -98,23 +83,14 @@ pub struct Dispatcher {
     /// Each event ID maps to exactly one pipeline.
     pipelines: HashMap<EventId, Arc<Pipeline>>,
 
-    /// Events queued via [`Self::emit`] / [`Self::emit_batch`] waiting to be
-    /// processed by the next [`Self::run`] call.
-    pending: VecDeque<Box<dyn Event>>,
-
-    /// Results produced by synchronous `run()` and async `poll_productions()`.
-    ///
-    /// # Ordering note
-    /// Sync productions preserve emission order within a `run()` call.  Async
-    /// productions are appended by `poll_productions()` in arrival order, which
-    /// is non-deterministic relative to sync productions.
-    productions: Vec<Box<dyn Event>>,
+    /// Pending-input and production-output queues.
+    queue: EventQueue,
 
     /// Number of rayon worker threads to use when the async runtime is initialised.
     pool_size: usize,
 
     /// Lazily-initialised async runtime.  `None` until the first call to
-    /// [`Self::emit_async`] or [`Self::try_emit_async`].
+    /// [`Self::emit_async`].
     async_runtime: Option<AsyncRuntime>,
 
     /// Count of events dropped because no pipeline was registered.
@@ -130,8 +106,8 @@ pub struct Dispatcher {
 impl Dispatcher {
     /// Create a dispatcher.
     ///
-    /// No thread pool is spawned until the first call to [`Self::emit_async`] or
-    /// [`Self::try_emit_async`].  The pool size defaults to `available_parallelism`.
+    /// No thread pool is spawned until the first call to [`Self::emit_async`].
+    /// The pool size defaults to `available_parallelism`.
     #[must_use]
     pub fn new() -> Self {
         let pool_size = std::thread::available_parallelism()
@@ -158,8 +134,7 @@ impl Dispatcher {
     /// Create a dispatcher that will use `pool_size` rayon worker threads for
     /// async dispatch.
     ///
-    /// No thread pool is spawned until the first call to [`Self::emit_async`] or
-    /// [`Self::try_emit_async`].
+    /// No thread pool is spawned until the first call to [`Self::emit_async`].
     #[must_use]
     pub fn with_pool_size(pool_size: usize) -> Self { Self::with_config(pool_size, 1024) }
 
@@ -183,14 +158,12 @@ impl Dispatcher {
     /// Full-control constructor: set both the rayon thread pool size and the
     /// initial capacity hint for the pending event queue.
     ///
-    /// No thread pool is spawned until the first call to [`Self::emit_async`] or
-    /// [`Self::try_emit_async`].
+    /// No thread pool is spawned until the first call to [`Self::emit_async`].
     #[must_use]
     pub fn with_config(pool_size: usize, pending_queue_capacity: usize) -> Self {
         Self {
             pipelines: HashMap::new(),
-            pending: VecDeque::with_capacity(pending_queue_capacity),
-            productions: Vec::new(),
+            queue: EventQueue::new(pending_queue_capacity),
             pool_size,
             async_runtime: None,
             dropped_events: Arc::new(AtomicU64::new(0)),
@@ -225,16 +198,7 @@ impl Dispatcher {
     fn init_runtime(&mut self) -> Result<&mut AsyncRuntime, rayon::ThreadPoolBuildError> {
         if self.async_runtime.is_none() {
             let pool_size = self.pool_size;
-            // When pool_size is 0, Rayon defaults to available_parallelism.
-            // Use the same default to size the result channel correctly.
-            let effective_threads = if pool_size == 0 {
-                std::thread::available_parallelism()
-                    .map_or(2, std::num::NonZero::get)
-                    .max(2)
-            } else {
-                pool_size
-            };
-            let (production_tx, production_rx) = mpsc::sync_channel(effective_threads * 4);
+            let (production_tx, production_rx) = mpsc::channel();
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(pool_size)
                 .panic_handler(|payload| {
@@ -251,7 +215,6 @@ impl Dispatcher {
                 pool,
                 production_tx,
                 production_rx,
-                lost_productions: Arc::new(AtomicU64::new(0)),
             });
         }
         // INVARIANT: We just ensured `async_runtime` is `Some` above.
@@ -290,6 +253,12 @@ impl Dispatcher {
     /// processing stages, add them to a single [`Pipeline`] via
     /// [`Pipeline::add_stage`] — including nested `Box<Pipeline>` stages.
     pub fn register(&mut self, event_id: EventId, pipeline: Pipeline) {
+        #[cfg(debug_assertions)]
+        if self.pipelines.contains_key(&event_id) {
+            eprintln!(
+                "egui-event [DEBUG]: event_id={event_id} already registered — replacing existing pipeline"
+            );
+        }
         self.pipelines.insert(event_id, Arc::new(pipeline));
     }
 
@@ -312,7 +281,7 @@ impl Dispatcher {
     /// Unlike a bounded channel, this never blocks — the queue grows
     /// automatically.  Use [`Self::pending_count`] to monitor queue depth
     /// and apply application-level back-pressure if needed.
-    pub fn emit(&mut self, event: Box<dyn Event>) { self.pending.push_back(event); }
+    pub fn emit(&mut self, event: Box<dyn Event>) { self.queue.push(event); }
 
     /// Queue multiple events for processing on the next [`Self::run`] call.
     ///
@@ -337,7 +306,7 @@ impl Dispatcher {
     /// assert_eq!(d.take_productions().len(), 3);
     /// ```
     pub fn emit_batch(&mut self, events: impl IntoIterator<Item = Box<dyn Event>>) {
-        self.pending.extend(events);
+        self.queue.push_many(events);
     }
 
     /// Try to queue an event, returning it if the pending queue has reached `max_capacity`.
@@ -378,18 +347,13 @@ impl Dispatcher {
         event: Box<dyn Event>,
         max_capacity: usize,
     ) -> Result<(), Box<dyn Event>> {
-        if self.pending.len() >= max_capacity {
-            Err(event)
-        } else {
-            self.pending.push_back(event);
-            Ok(())
-        }
+        self.queue.try_push(event, max_capacity)
     }
 
     /// Reserve capacity for at least `additional` more pending events.
     ///
     /// Call this before a known batch of events to avoid reallocations.
-    pub fn reserve_pending(&mut self, additional: usize) { self.pending.reserve(additional); }
+    pub fn reserve_pending(&mut self, additional: usize) { self.queue.reserve_pending(additional); }
 
     /// Process the event **immediately** on the calling thread, bypassing the queue.
     ///
@@ -403,7 +367,7 @@ impl Dispatcher {
         if let Some(pipeline) = self.pipelines.get(&event.id()) {
             let pipeline = Arc::clone(pipeline);
             match std::panic::catch_unwind(AssertUnwindSafe(|| pipeline.run(event))) {
-                Ok(Flow::Continue(ev)) | Ok(Flow::Break(ev)) => self.productions.push(ev),
+                Ok(Flow::Continue(ev)) | Ok(Flow::Break(ev)) => self.queue.push_production(ev),
                 Ok(Flow::Drop) => {}
                 Err(_payload) => {
                     #[cfg(debug_assertions)]
@@ -431,17 +395,6 @@ impl Dispatcher {
     /// thread finishes; call [`Self::poll_productions`] or [`Self::take_productions`] to
     /// collect them.
     ///
-    /// # Back-pressure
-    ///
-    /// Back-pressure applies to **result delivery**: if the internal result channel is
-    /// full when a worker finishes processing, the production is silently discarded and
-    /// [`Self::lost_productions`] is incremented.  Event **intake** always succeeds
-    /// immediately — this method never blocks or returns an error.
-    ///
-    /// Use [`Self::try_emit_async`] if you need to detect channel-full back-pressure
-    /// at the call site, or call [`Self::poll_productions`] more frequently to drain
-    /// the result channel.
-    ///
     /// # No-pipeline behaviour
     /// If no pipeline is registered for the event ID the event is dropped, the
     /// [`dropped_events`](Self::dropped_events) counter is incremented, and in
@@ -456,75 +409,27 @@ impl Dispatcher {
     ///
     /// Panics if the rayon thread pool cannot be initialised on first use
     /// (extremely rare — OS thread limit reached).
-    pub fn emit_async(&mut self, event: Box<dyn Event>) { let _ = self.try_emit_async(event); }
-
-    /// `Err(event)` is **currently unreachable** — the `Result` return type is
-    /// reserved for a future intake back-pressure mechanism.  Both the
-    /// pipeline-found and no-pipeline paths return `Ok(())`.
-    ///
-    /// # Return values
-    ///
-    /// | Situation | Return |
-    /// |-----------|--------|
-    /// | Pipeline found and event submitted to the thread pool | `Ok(())` |
-    /// | No pipeline registered for the event ID | `Ok(())` — event is dropped; a debug warning is printed |
-    ///
-    /// > **Note**: `Ok(())` for the no-pipeline case is intentional.  If you need to
-    /// > distinguish that situation, call [`Self::has_pipeline`] before emitting.
-    ///
-    /// # Panics in stages
-    /// Same as [`Self::emit_async`].
-    ///
-    /// # Panics
-    ///
-    /// Panics if the rayon thread pool cannot be initialised on first use
-    /// (extremely rare — OS thread limit reached).
-    ///
-    /// # Example
-    /// ```rust
-    /// use egui_event::{Dispatcher, Flow, Pipeline, basic_event::BasicEvent, fn_process::FnProcess};
-    ///
-    /// let mut d = Dispatcher::new();
-    /// let mut p = Pipeline::new();
-    /// p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
-    /// d.register(1, p);
-    ///
-    /// // Ok(()) — event submitted successfully.
-    /// let result = d.try_emit_async(Box::new(BasicEvent::new(1, 42_i32)));
-    /// assert!(result.is_ok());
-    ///
-    /// // Ok(()) — no pipeline; event dropped (use has_pipeline() to guard if needed).
-    /// let result = d.try_emit_async(Box::new(BasicEvent::new(999, 0_i32)));
-    /// assert!(result.is_ok());
-    /// ```
-    #[must_use = "result type reserved for future back-pressure — check for forward compatibility"]
-    pub fn try_emit_async(&mut self, event: Box<dyn Event>) -> Result<(), Box<dyn Event>> {
+    pub fn emit_async(&mut self, event: Box<dyn Event>) {
         if let Some(pipeline) = self.pipelines.get(&event.id()) {
             let pipeline = Arc::clone(pipeline);
             let rt = self
                 .init_runtime()
                 .expect("egui-event: rayon::ThreadPool build failed");
             let tx = rt.production_tx.clone();
-            let lost = Arc::clone(&rt.lost_productions);
             rt.pool.spawn(move || match pipeline.run(event) {
                 Flow::Continue(ev) | Flow::Break(ev) => {
-                    if tx.try_send(ev).is_err() {
-                        lost.fetch_add(1, Ordering::Relaxed);
-                        #[cfg(debug_assertions)]
-                        eprintln!("egui-event [DEBUG]: async production dropped — channel full");
-                    }
+                    // Unbounded channel — send never fails unless receiver is dropped.
+                    let _ = tx.send(ev);
                 }
                 Flow::Drop => {}
             });
-            Ok(())
         } else {
             self.dropped_events.fetch_add(1, Ordering::Relaxed);
             #[cfg(debug_assertions)]
             eprintln!(
-                "egui-event [DEBUG]: try_emit_async dropped event id={} \u{2014} no pipeline registered",
+                "egui-event [DEBUG]: emit_async dropped event id={} \u{2014} no pipeline registered",
                 event.id()
             );
-            Ok(())
         }
     }
 
@@ -534,7 +439,7 @@ impl Dispatcher {
     ///
     /// Call this once per egui frame before reading productions.
     pub fn run(&mut self) {
-        while let Some(event) = self.pending.pop_front() {
+        while let Some(event) = self.queue.pop_front() {
             self.dispatch(event);
         }
     }
@@ -550,7 +455,7 @@ impl Dispatcher {
     /// arrives, so egui schedules a new frame without a fixed polling rate.
     ///
     /// If the async runtime has not yet been initialised (no calls to
-    /// [`Self::emit_async`] or [`Self::try_emit_async`]), this is a no-op.
+    /// [`Self::emit_async`]), this is a no-op.
     pub fn poll_productions(&mut self) {
         let Some(rt) = self.async_runtime.as_mut() else {
             return;
@@ -558,7 +463,7 @@ impl Dispatcher {
         #[cfg(feature = "egui")]
         let mut received = false;
         while let Ok(product) = rt.production_rx.try_recv() {
-            self.productions.push(product);
+            self.queue.push_production(product);
             #[cfg(feature = "egui")]
             {
                 received = true;
@@ -591,16 +496,14 @@ impl Dispatcher {
     /// for _ev in dispatcher.take_productions() { /* update state */ }
     /// ```
     #[must_use]
-    pub fn take_productions(&mut self) -> Vec<Box<dyn Event>> {
-        std::mem::take(&mut self.productions)
-    }
+    pub fn take_productions(&mut self) -> Vec<Box<dyn Event>> { self.queue.take_productions() }
 
     /// Clear all productions without consuming them.
-    pub fn clear_productions(&mut self) { self.productions.clear(); }
+    pub fn clear_productions(&mut self) { self.queue.clear_productions(); }
 
     /// Borrow the current productions without taking them.
     #[must_use]
-    pub fn productions(&self) -> &[Box<dyn Event>] { &self.productions }
+    pub fn productions(&self) -> &[Box<dyn Event>] { self.queue.productions() }
 
     /// An iterator that drains productions, yielding each one.
     ///
@@ -609,56 +512,18 @@ impl Dispatcher {
     ///
     /// The productions buffer is cleared after the iterator is consumed.
     pub fn drain_productions(&mut self) -> impl Iterator<Item = Box<dyn Event>> + '_ {
-        self.productions.drain(..)
+        self.queue.drain_productions()
     }
 
     /// Returns the number of events currently queued for synchronous processing
     /// (i.e. emitted via [`Self::emit`] but not yet consumed by [`Self::run`]).
     #[must_use]
-    pub fn pending_count(&self) -> usize { self.pending.len() }
-
-    /// Returns the cumulative count of async **productions** silently dropped
-    /// because the internal result channel was full.
-    ///
-    /// Returns `0` if the async runtime has not yet been initialised.
-    ///
-    /// > **Note**: this counter tracks result-channel saturation only.  Events
-    /// > dropped because no pipeline was registered are **not** counted here.
-    /// > To check for missing pipelines, call [`Self::has_pipeline`] before
-    /// > emitting.
-    ///
-    /// A non-zero value indicates back-pressure: call [`Self::poll_productions`]
-    /// more frequently, use [`Self::try_emit_async`] to handle rejection
-    /// explicitly, or increase the channel capacity via
-    /// [`Self::with_pool_size`] with a larger value.
-    ///
-    /// # Ordering
-    ///
-    /// The counter uses [`Ordering::Relaxed`] intentionally: it is a best-effort
-    /// diagnostic value.  Individual increments from different worker threads may
-    /// briefly appear out-of-order on weakly-ordered architectures, but the
-    /// counter will always converge to the true cumulative total.  No
-    /// happens-before relationship with other dispatcher state is required.
-    #[must_use]
-    pub fn lost_productions(&self) -> u64 {
-        self.async_runtime
-            .as_ref()
-            .map_or(0, |rt| rt.lost_productions.load(Ordering::Relaxed))
-    }
-
-    /// Reset the [`Self::lost_productions`] counter to zero.
-    ///
-    /// No-op if the async runtime has not yet been initialised.
-    pub fn reset_lost_productions(&mut self) {
-        if let Some(rt) = self.async_runtime.as_mut() {
-            rt.lost_productions.store(0, Ordering::Relaxed);
-        }
-    }
+    pub fn pending_count(&self) -> usize { self.queue.pending_count() }
 
     /// Returns the cumulative count of events dropped because no pipeline was registered.
     ///
     /// This counter tracks events dropped during both sync [`dispatch`](Self::dispatch)
-    /// and async [`try_emit_async`](Self::try_emit_async) when the event's ID has no
+    /// and async [`emit_async`](Self::emit_async) when the event's ID has no
     /// registered pipeline.
     ///
     /// # Ordering
@@ -677,7 +542,7 @@ impl Dispatcher {
     ///
     /// This discards any events queued via [`Self::emit`] or [`Self::emit_batch`]
     /// that have not yet been processed by [`Self::run`].
-    pub fn clear_pending(&mut self) { self.pending.clear(); }
+    pub fn clear_pending(&mut self) { self.queue.clear_pending(); }
 
     /// Shrink the capacity of internal event buffers to fit their current contents.
     ///
@@ -685,10 +550,7 @@ impl Dispatcher {
     /// The pipeline registration map is **not** shrunk, as it is typically stable
     /// after initial setup and rehashing it would be wasteful.  Call
     /// [`Self::reserve_pipelines`] if you need to pre-size it.
-    pub fn shrink_to_fit(&mut self) {
-        self.pending.shrink_to_fit();
-        self.productions.shrink_to_fit();
-    }
+    pub fn shrink_to_fit(&mut self) { self.queue.shrink_to_fit(); }
 
     /// Pre-allocate capacity for pipeline registrations.
     ///
@@ -700,9 +562,7 @@ impl Dispatcher {
     ///
     /// Events are yielded in the order they would be processed by [`Self::run`].
     /// This is useful for inspection without consuming the events.
-    pub fn pending_iter(&self) -> impl Iterator<Item = &dyn Event> {
-        self.pending.iter().map(|b| b.as_ref())
-    }
+    pub fn pending_iter(&self) -> impl Iterator<Item = &dyn Event> { self.queue.pending_iter() }
 }
 
 impl Default for Dispatcher {
@@ -719,8 +579,8 @@ impl std::fmt::Debug for Dispatcher {
         }
         f.debug_struct("Dispatcher")
             .field("pipelines", &KeySet(&self.pipelines))
-            .field("pending", &self.pending.len())
-            .field("productions", &self.productions.len())
+            .field("pending", &self.queue.pending_count())
+            .field("productions", &self.queue.productions().len())
             .finish_non_exhaustive()
     }
 }

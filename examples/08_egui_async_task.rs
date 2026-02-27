@@ -6,7 +6,7 @@
 //! * The background Pipeline simulates heavy work (`thread::sleep`) and emits a result event.
 //! * Each frame calls `dispatcher.poll_productions()` to move results into the sync queue.
 //! * UI: button disabled while running + spinner; result shown on completion.
-//! * Also shows the `lost_productions()` counter for educational purposes.
+//! * Async productions arrive via an unbounded channel — no results are dropped.
 //!
 //! ```text
 //! cargo run --example 08_egui_async_task
@@ -145,12 +145,13 @@ impl eframe::App for AsyncTaskApp {
                 }
 
                 // Educational: show overflow counter
-                let lost = self.dispatcher.lost_productions();
+                // Show dropped events counter (events with no registered pipeline).
+                let lost = self.dispatcher.dropped_events();
                 if lost > 0 {
                     ui.add_space(12.0);
                     ui.colored_label(
                         egui::Color32::from_rgb(251, 191, 36),
-                        format!("\u{26a0} lost_productions = {lost} (queue overflowed; some results were discarded)"),
+                        format!("\u{26a0} dropped_events = {lost} (no pipeline registered for event ID)"),
                     );
                 }
 

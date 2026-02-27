@@ -64,8 +64,8 @@ fn payload_is_none() {
 fn payload_composite_at() {
     let d: Payload = (10_i32, 20_i32).into();
     let slice = d.as_slice().unwrap();
-    assert_eq!(try_extract!(slice[0], i32).copied(), Some(10));
-    assert_eq!(try_extract!(slice[1], i32).copied(), Some(20));
+    assert_eq!(try_extract!(&slice[0], i32).copied(), Some(10));
+    assert_eq!(try_extract!(&slice[1], i32).copied(), Some(20));
     assert!(slice.get(2).is_none());
 }
 
@@ -73,10 +73,10 @@ fn payload_composite_at() {
 fn payload_composite_triple() {
     let d: Payload = (1_i32, 2_i64, "x").into();
     let slice = d.as_slice().unwrap();
-    assert_eq!(try_extract!(slice[0], i32).copied(), Some(1));
-    assert_eq!(try_extract!(slice[1], i64).copied(), Some(2));
+    assert_eq!(try_extract!(&slice[0], i32).copied(), Some(1));
+    assert_eq!(try_extract!(&slice[1], i64).copied(), Some(2));
     assert_eq!(
-        try_extract!(slice[2], String).map(|s| s.as_str()),
+        try_extract!(&slice[2], String).map(|s| s.as_str()),
         Some("x")
     );
 }
@@ -425,10 +425,10 @@ fn nested_pipeline_as_stage() {
 #[test]
 fn pipeline_remove_stage_in_range() {
     let mut p = Pipeline::new();
-    p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
-    p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
+    let id0 = p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
+    let _id1 = p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
     assert_eq!(p.stage_count(), 2);
-    let removed = p.remove_stage(0);
+    let removed = p.remove_stage(id0);
     assert!(removed.is_some());
     assert_eq!(p.stage_count(), 1);
 }
@@ -436,9 +436,12 @@ fn pipeline_remove_stage_in_range() {
 #[test]
 fn pipeline_remove_stage_out_of_range_returns_none() {
     let mut p = Pipeline::new();
-    assert!(p.remove_stage(0).is_none());
-    p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
-    assert!(p.remove_stage(5).is_none());
+    // Fabricate a StageId that was never issued by this pipeline.
+    let id0 = p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
+    let removed = p.remove_stage(id0); // valid
+    assert!(removed.is_some());
+    // Attempt to remove same id again — should return None.
+    assert!(p.remove_stage(id0).is_none());
 }
 
 #[test]
