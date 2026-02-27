@@ -3,67 +3,36 @@ members = [".", "egui-event-macros"]
 
 [package]
 name = "egui-event"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-description = "Event-driven pipeline framework for egui applications"
+description = "Type-safe event system for egui applications, inspired by bevy's Events<T>"
 license = "MIT"
 
 [dependencies]
 egui-event-macros = { path = "egui-event-macros", optional = true }
-rayon = "1"
-egui = { version = "0.33", default-features = false, optional = true }
 
 [dev-dependencies]
 egui-event-macros = { path = "egui-event-macros" }
 criterion = { version = "0.8", features = ["html_reports"] }
-eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+eframe = { version = "0.33" }
+egui = { version = "0.33" }
 
 [features]
 macros = ["egui-event-macros"]
-egui = ["dep:egui"]
 
 [[bench]]
 name = "dispatch"
 harness = false
 
 [[example]]
-name = "01_basic_sync"
+name = "01_basic"
 
 [[example]]
-name = "02_derive_event"
+name = "02_registry"
 required-features = ["macros"]
 
 [[example]]
-name = "03_pipeline_stages"
+name = "03_dispatcher"
 
 [[example]]
-name = "04_async_dispatch"
-
-[[example]]
-name = "05_nested_pipeline"
-
-[[example]]
-name = "06_egui_counter"
-
-
-[[example]]
-name = "07_egui_form"
-
-
-[[example]]
-name = "08_egui_async_task"
-
-
-[[example]]
-name = "09_egui_panels"
-
-
-[[example]]
-name = "10_egui_derive_event"
-required-features = ["macros"]
-
-[[example]]
-name = "11_app_process"
-
-[[example]]
-name = "12_app_dispatcher"
+name = "04_egui_app"

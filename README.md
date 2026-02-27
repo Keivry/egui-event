@@ -1,343 +1,260 @@
 # egui-event
 
-Event-driven pipeline framework for [egui](https://github.com/emilk/egui) applications.
+Type-safe event system for [egui](https://github.com/emilk/egui) applications, inspired by [bevy](https://bevyengine.org/)'s `Events<T>` / `EventReader<T>`.
 
-Decouple UI interactions from business logic using a
-**Dispatcher → Pipeline → Process** architecture.  UI code only emits events;
-all processing lives in composable pipeline stages.
+Decouple UI interactions from business logic with compile-time type safety — no runtime downcasting, no `dyn Event`, no `Box<dyn Any>`.
 
 ## Crates
 
 | Crate | Description |
 |---|---|
-| `egui-event` | Core runtime: `Dispatcher`, `Pipeline`, `Payload`, traits |
+| `egui-event` | Core: `Events<T>`, `EventReader<T>`, `EventRegistry`, `Dispatcher<S>` |
 | `egui-event-macros` | `#[derive(Event)]` procedural macro |
 
 ## Core Concepts
 
 ```
-UI (emit) ──► Dispatcher ──► Pipeline ──► [Stage₁] ──► [Stage₂] ──► Production
-                                                             │
-                                                         Flow::Drop  (discard)
-                                                         Flow::Break (early exit)
-                                                         Flow::Continue (pass on)
+UI (send) ──► EventRegistry ──► Events<Login> ──► EventReader<Login> ──► handler (manual poll)
+                             ├── Events<Auth>  ──► EventReader<Auth>  ──► handler (manual poll)
+                             └── Events<Ui>    ──► Dispatcher<App>   ──► App::on_ui (auto-route)
 ```
 
-### `Event`
+### `Event` trait
 
-Any `Send + Sync + 'static` type that carries an `EventId` (`u64`) and a
-`Payload` payload.
+Any `Send + Sync + 'static` type can be an event:
 
 ```rust
-use egui_event::{Event, try_extract, basic_event::BasicEvent};
+use egui_event::Event;
 
-let ev = BasicEvent::new(1, 42_i32);
-assert_eq!(ev.id(), 1);
-assert_eq!(try_extract!(ev.data(), i32).copied(), Some(42));
+struct Login {
+    username: String,
+}
+
+impl Event for Login {}
 ```
 
-Or derive it automatically:
+Or derive it:
 
 ```rust
 use egui_event_macros::Event;
 
-// ID auto-generated from FNV-1a hash of "LoginEvent"
-#[derive(Clone, Event)]
-pub struct LoginEvent {
-    pub username: String,
+#[derive(Event)]
+struct Login {
+    username: String,
 }
 
-// Each variant gets its own ID
-#[derive(Clone, Event)]
-pub enum UiAction {
-    ButtonClicked(String),   // ID = hash("UiAction::ButtonClicked")
-    SliderMoved(f32),        // ID = hash("UiAction::SliderMoved")
-    #[event_id(999)]
-    AdminReset,              // ID = 999 (explicit)
+#[derive(Event)]
+enum UiAction {
+    ButtonClicked(String),
+    SliderMoved(f32),
 }
 ```
 
-The macro generates **compile-time associated constants** so you never need a
-separate `const` block:
+### `Events<E>` — double-buffered storage
+
+Events persist for **2 update cycles** (double-buffered), so readers that run every frame never miss events.
+
+```rust
+use egui_event::{Event, Events};
+
+struct Ping;
+impl Event for Ping {}
+
+let mut events = Events::<Ping>::new();
+
+// Frame 1: send events
+events.send(Ping);
+events.send(Ping);
+assert_eq!(events.len(), 2);
+
+// End of frame
+events.update();
+
+// Frame 2: events still visible (in old buffer)
+assert_eq!(events.len(), 2);
+
+// End of frame
+events.update();
+
+// Frame 3: events cleared (expired after 2 cycles)
+assert_eq!(events.len(), 0);
+```
+
+### `EventReader<E>` — cursor-based reading
+
+Each reader independently tracks its position. Multiple readers per event type work correctly.
+
+```rust
+use egui_event::{Event, EventReader, Events};
+
+struct Count(i32);
+impl Event for Count {}
+
+let mut events = Events::<Count>::new();
+let mut reader = EventReader::<Count>::new();
+
+events.send(Count(1));
+events.send(Count(2));
+
+// Read all unread events
+for ev in reader.read(&events) {
+    println!("count: {}", ev.0);
+}
+
+// Send more
+events.send(Count(3));
+
+// Reader only sees the new event
+let values: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+assert_eq!(values, vec![3]);
+```
+
+### `EventRegistry` — centralized event management
+
+Manages all event types in one place. Auto-registers event types on first `send()`.
+
+```rust
+use egui_event::{Event, EventReader, EventRegistry};
+
+#[derive(Clone, Debug)]
+struct Login { username: String }
+impl Event for Login {}
+
+#[derive(Clone, Debug)]
+struct AuthResult { success: bool }
+impl Event for AuthResult {}
+
+let mut registry = EventRegistry::new();
+let mut login_reader = EventReader::<Login>::new();
+let mut auth_reader = EventReader::<AuthResult>::new();
+
+// Send a login event
+registry.send(Login { username: "alice".to_string() });
+
+// Process: read logins, produce auth results
+let logins: Vec<_> = login_reader
+    .read(registry.events::<Login>())
+    .cloned()
+    .collect();
+for login in logins {
+    registry.send(AuthResult { success: true });
+}
+
+// Read auth results
+for result in auth_reader.read(registry.events::<AuthResult>()) {
+    println!("auth: {}", result.success);
+}
+
+// End of frame — swap all buffers
+registry.update();
+```
+
+### egui frame loop integration
 
 ```rust,ignore
-// Struct: single constant
-dispatcher.register(LoginEvent::EVENT_ID, pipeline);
-
-// Enum: one constant per variant (CamelCase → SCREAMING_SNAKE_CASE + _ID)
-dispatcher.register(UiAction::BUTTON_CLICKED_ID, p1);
-dispatcher.register(UiAction::SLIDER_MOVED_ID,   p2);
-dispatcher.register(UiAction::ADMIN_RESET_ID,    p3);
-
-// Match productions without magic numbers:
-for ev in dispatcher.take_productions() {
-    match ev.id() {
-        LoginEvent::EVENT_ID          => { /* ... */ }
-        UiAction::BUTTON_CLICKED_ID   => { /* ... */ }
-        UiAction::SLIDER_MOVED_ID     => { /* ... */ }
-        _ => {}
-    }
-}
-```
-
-### `Payload`
-
-Typed payload enum.  Supports primitive scalars, composite values, and
-arbitrary user types via `Custom(Arc<dyn Any + Send + Sync>)`.
-
-```rust
-use egui_event::{Payload, try_extract};
-
-// Primitives
-let _ = Payload::from(42_i32);
-let _ = Payload::from("hello");
-
-// Tuple → Composite — access elements via as_pair / as_triple
-let pair: Payload = (1_i32, 2_i64).into();
-let (a, b) = pair.as_pair::<i32, i64>().unwrap();
-assert_eq!(*a, 1);
-
-// Arbitrary struct
-#[derive(Clone)]
-struct Config { debug: bool }
-let d = Payload::custom(Config { debug: true });
-let cfg = d.as_any().downcast_ref::<Config>().unwrap();
-assert!(cfg.debug);
-```
-
-### `Pipeline` + `Process`
-
-A pipeline is a sequence of `Box<dyn Process>` stages.  Each stage returns a
-`Flow` controlling the pipeline:
-
-| `Flow` variant | Effect |
-|---|---|
-| `Continue(event)` | Pass (possibly transformed) event to the next stage |
-| `Break(event)` | Stop the pipeline; emit `event` as a production |
-| `Drop` | Discard the event; no production |
-
-```rust
-use egui_event::{basic_event::BasicEvent, fn_process::FnProcess, try_extract, Flow, Pipeline};
-
-let mut pipeline = Pipeline::new();
-
-// Stage: add 10 to the i32 payload
-pipeline.add_stage(Box::new(FnProcess::new(|ev| {
-    let val = try_extract!(ev.data(), i32).copied().unwrap_or(0);
-    Flow::Continue(Box::new(BasicEvent::new(ev.id(), val + 10)))
-})));
-
-let result = pipeline.run(Box::new(BasicEvent::new(1, 5_i32)));
-match result {
-    Flow::Continue(ev) | Flow::Break(ev) => {
-        assert_eq!(try_extract!(ev.data(), i32).copied(), Some(15));
-    }
-    Flow::Drop => {}
-}
-
-Use `FnProcess::new(closure)` for ad-hoc stages.  For reusable logic implement
-`Process` on a named struct:
-
-```rust
-use egui_event::{Event, try_extract, Flow, Process};
-
-#[derive(Debug)]
-struct ValidatePositive;
-
-impl Process for ValidatePositive {
-    fn process(&self, source: Box<dyn Event>) -> Flow {
-        if try_extract!(source.data(), i32).copied().unwrap_or(0) >= 0 {
-            Flow::Continue(source)
-        } else {
-            Flow::Drop
-        }
-    }
-}
-```
-
-### `Dispatcher`
-
-The central hub.  Register pipelines by event ID, emit events, and consume
-productions each frame.
-
-```rust
-use egui_event::{basic_event::BasicEvent, fn_process::FnProcess, try_extract, Dispatcher, Flow, Pipeline};
-
-let mut dispatcher = Dispatcher::new();
-
-// Build and register a pipeline
-let mut p = Pipeline::new();
-p.add_stage(Box::new(FnProcess::new(|ev| {
-    let n = try_extract!(ev.data(), i32).copied().unwrap_or(0);
-    Flow::Continue(Box::new(BasicEvent::new(2, n * 2)))
-})));
-dispatcher.register(1, p);
-
-// Synchronous dispatch (on the calling thread)
-dispatcher.emit(Box::new(BasicEvent::new(1, 21_i32)));
-dispatcher.run();
-
-let prods = dispatcher.take_productions();
-assert_eq!(try_extract!(prods[0].data(), i32).copied(), Some(42));
-```
-
-#### egui frame loop integration
-
-```rust
 // In eframe::App::update(...)
 
-// 1. Process synchronous queue
-self.dispatcher.run();
+// 1. Swap buffers at frame start
+self.registry.update();
 
-// 2. Collect async results (non-blocking)
-self.dispatcher.poll_productions();
-
-// 3. Apply state updates from productions
-for ev in self.dispatcher.take_productions() {
-    if ev.id() == MY_EVENT_ID {
-        // update self.state …
-    }
+// 2. Process events from previous frame
+let clicks: Vec<_> = self.click_reader
+    .read(self.registry.events::<ButtonClick>())
+    .cloned()
+    .collect();
+for click in clicks {
+    self.handle_click(click);
 }
 
-// 4. Build UI — emit new events
+// 3. Build UI — send new events
 if ui.button("Go").clicked() {
-    self.dispatcher.emit(Box::new(BasicEvent::new(MY_EVENT_ID, 0_i32)));
+    self.registry.send(ButtonClick { id: "go".to_string() });
 }
 ```
 
-#### Async dispatch (non-blocking pipelines)
+#### egui context integration
 
-For heavy work that must not block the egui frame:
+When constructed with an `egui::Context`, the registry automatically requests repaint on every `send()`:
 
-```rust
-// Runs in a background thread; result arrives via channel
-dispatcher.emit_async(Box::new(BasicEvent::new(HEAVY_TASK, ())));
-
-// Poll each frame — zero cost when nothing has arrived
-dispatcher.poll_productions();
+```rust,ignore
+let registry = EventRegistry::with_egui_ctx(ctx.clone());
+// Every registry.send(...) now calls ctx.request_repaint()
 ```
 
-#### Inline dispatch (bypass the queue)
+### Borrow checker pattern
 
-Use `dispatch` to run a pipeline immediately on the calling thread, without
-going through the pending queue.  The production is available before the method
-returns:
+Reading events (`&Events<E>`) and writing to `EventRegistry` (`&mut self`) can't happen simultaneously. Collect events first, then send new ones:
 
-```rust
-// Runs the pipeline inline; production is available immediately
-dispatcher.dispatch(Box::new(BasicEvent::new(1, 7_i32)));
-let prods = dispatcher.take_productions();
-assert_eq!(try_extract!(prods[0].data(), i32).copied(), Some(14));
-```
-
-#### Constructors and initial queue capacity
-
-| Constructor | Pool size | Initial pending queue capacity |
-|-------------|-----------|-------------------------------|
-| `Dispatcher::new()` | `available_parallelism` | 1024 |
-| `Dispatcher::with_pool_size(n)` | `n` | 1024 |
-| `Dispatcher::with_config(pool, cap)` | `pool` | `cap` |
-
-The pending queue grows automatically — `emit` never blocks.  The capacity
-parameter is only an initial allocation hint for `VecDeque::with_capacity`.
-
-### `try_extract!` macro
-
-Convenience helper for downcasting a `Payload` payload.  Returns `Option<&T>`.
-Use `str` as the type to extract string payloads as `Option<&str>` directly:
-
-```rust
-use egui_event::{try_extract, Event, basic_event::BasicEvent};
-
-let ev = BasicEvent::new(1, 42_i32);
-if let Some(n) = try_extract!(ev.data(), i32) {
-    println!("got i32: {}", n);
+```rust,ignore
+// Collect first (immutable borrow)
+let logins: Vec<_> = reader.read(registry.events::<Login>()).cloned().collect();
+// Then send (mutable borrow)
+for login in logins {
+    registry.send(AuthResult { success: true });
 }
-
-// String payload — use `str` for &str directly
-let ev = BasicEvent::new(2, "hello");
-assert_eq!(try_extract!(ev.data(), str), Some("hello"));
 ```
 
-### `AppProcess<App>` — main-thread app-aware stages
+### `Dispatcher<S>` — event → handler routing
 
-Use `AppProcess<App>` when a pipeline stage needs **mutable access to your `App`**
-state.  Unlike `Process`, it does **not** require `Send + Sync` and runs exclusively
-on the egui main thread.
-
-| Trait | Use when |
-|---|---|
-| `Process` | Pure data transformation; no app state needed |
-| `AppProcess<App>` | Stage needs to call app methods / mutate app state |
+Automatically dispatches events to registered handlers. Accepts free functions, `Type::method`, and closures — all unified under `FnMut(&mut S, &E)`.
 
 ```rust
-use egui_event::{AppPipeline, app_process::FnAppProcess, basic_event::BasicEvent, Flow};
+use egui_event::{Dispatcher, Event, EventRegistry};
 
-#[derive(Debug, Default)]
-struct MyApp { counter: i32 }
+struct Login { username: String }
+impl Event for Login {}
 
-let mut pipeline: AppPipeline<MyApp> = AppPipeline::new();
+struct Logout;
+impl Event for Logout {}
 
-// Closure stage
-pipeline.add_stage(Box::new(FnAppProcess::new(|app: &mut MyApp, ev| {
-    app.counter += 1;
-    Flow::Continue(ev)
-})));
+#[derive(Default)]
+struct App { user: Option<String> }
 
-// Named struct stage
-use egui_event::app_process::AppProcess;
-
-#[derive(Debug)]
-struct ResetStage;
-
-impl AppProcess<MyApp> for ResetStage {
-    fn process(&self, app: &mut MyApp, ev: Box<dyn egui_event::Event>) -> Flow {
-        app.counter = 0;
-        Flow::Continue(ev)
+// Type::method — Rust desugars &mut self to first param
+impl App {
+    fn on_login(&mut self, event: &Login) {
+        self.user = Some(event.username.clone());
     }
 }
 
-let mut app = MyApp::default();
-pipeline.run(&mut app, Box::new(BasicEvent::new(1, 0_i32)));
-assert_eq!(app.counter, 1);
-```
-
-`AppPipeline<App>` itself implements `AppProcess<App>`, so pipelines can be nested.
-See `examples/11_app_process.rs` for a full shopping-cart demonstration.
-
-### `AppDispatcher<App>` — synchronous main-thread dispatcher
-
-`AppDispatcher<App>` combines pure [`Pipeline`] and [`AppPipeline`] routing
-under one synchronous dispatcher — no thread pool, no async channel.
-Each event ID maps to **exactly one** slot (pure or app, never both).
-
-| Method | Registers |
-|---|---|
-| `register(id, Pipeline)` | Pure pipeline — data transformation, no app access |
-| `register_app(id, AppPipeline)` | App pipeline — receives `&mut App` |
-
-```rust
-// In eframe::App::update()
-self.app_dispatcher.run(&mut *self); // processes all pending events
-for ev in self.app_dispatcher.take_productions() {
-    // handle productions from pure pipelines
+// Free function
+fn on_logout(app: &mut App, _event: &Logout) {
+    app.user = None;
 }
+
+let mut registry = EventRegistry::new();
+let mut dispatcher = Dispatcher::<App>::new();
+let mut app = App::default();
+
+dispatcher.on(App::on_login);    // Type::method
+dispatcher.on(on_logout);         // free fn
+dispatcher.on(|app: &mut App, e: &Login| {  // closure
+    println!("Logged in: {}", e.username);
+});
+
+registry.send(Login { username: "alice".to_string() });
+dispatcher.dispatch(&mut app, &registry);
+assert_eq!(app.user.as_deref(), Some("alice"));
+
+registry.update();
+
+registry.send(Logout);
+dispatcher.dispatch(&mut app, &registry);
+assert!(app.user.is_none());
 ```
 
-See `examples/12_app_dispatcher.rs` for a full task-manager demonstration.
+Each handler owns an independent `EventReader`, so multiple handlers for the same event type each track their own read position. Handlers only see events they haven't processed yet.
 
 ## Feature Flags
 
 | Feature | Default | Description |
 |---|---|---|
-| `macros` | off | Re-exports `egui-event-macros` |
-
-Add to `Cargo.toml`:
+| `macros` | off | Re-exports `egui-event-macros` (`#[derive(Event)]`) |
+| `egui` | off | Enables `egui::Context` integration for auto-repaint |
 
 ```toml
-egui-event = { version = "0.1", features = ["macros"] }
-# or reference separately:
-egui-event-macros = { version = "0.1" }
+[dependencies]
+egui-event = { version = "0.3", features = ["macros", "egui"] }
 ```
 
 ## Testing
@@ -346,20 +263,39 @@ egui-event-macros = { version = "0.1" }
 cargo test
 ```
 
-42 integration tests + 39 macro_derive tests + 22 doctests cover:
+39 integration tests + 6 macro_derive tests cover:
 
-- All `Payload` variants and `Composite`/`Custom` access
-- `Pipeline` flow control (`Continue`, `Break`, `Drop`, multi-stage ordering)
-- `Dispatcher` sync/async dispatch, multiple productions, pipeline unregistration
-- `AppProcess<App>` trait, `AppPipeline` nesting, and `FnAppProcess` closure adapter
-- `AppDispatcher<App>` mixed pure/app pipeline routing
+- `Events<E>` double-buffering, send, update, clear, persistence across cycles
+- `EventReader<E>` cursor tracking, multiple independent readers, cross-frame reads
+- `EventCursor` exact-size iteration
+- `EventRegistry` auto-registration, typed access, update cycles, clear
+- `#[derive(Event)]` for structs, enums, and generics
+- `Dispatcher<S>` fn/method/closure handlers, multi-handler, cursor tracking, frame survival
 
 ## Design trade-offs
 
 | Choice | Rationale |
 |---|---|
-| `Box<dyn Process>` (no generics) | Heterogeneous stage lists; no monomorphisation explosion |
-| `Payload::Composite(Vec<Payload>)` instead of `Vec<Box<dyn Transform>>` | Free `Clone + Debug + Send + Sync`; no `dyn-clone` dependency |
-| `Payload::Custom(Arc<dyn Any>)` | Arbitrary payloads without modifying the library; `Arc` = cheap clone + thread-safe |
-| `thread::spawn` for async | Replaced by fixed-size thread pool; no async runtime dependency |
-| FNV-1a compile-time ID hashing | Zero runtime cost; stable across runs; collision probability negligible for typical event counts |
+| `Events<E>` generic (no `dyn`) | Compile-time type safety; zero-cost reads; no downcasting |
+| Double-buffering (2 cycles) | Events survive across frame boundaries; readers never miss |
+| `EventRegistry` with `TypeId` key | Single-owner registry; type-erased storage with type-safe accessors |
+| No `rayon` / thread pool | Synchronous by design; async concerns belong in the application layer |
+| Marker trait `Event` (no methods) | Maximum flexibility; any `Send + Sync + 'static` type qualifies |
+| `EventReader` cursor (not subscription) | Multiple readers per event type; no callback registration overhead |
+| `Dispatcher<S>` with `FnMut(&mut S, &E)` | Handler routing separated from storage; `&mut S` + `&EventRegistry` avoids borrow conflict |
+
+## Migration from v0.2
+
+The v0.3 release is a complete rewrite. The old `Dispatcher → Pipeline → Process` architecture has been replaced.
+
+| v0.2 | v0.3 |
+|---|---|
+| `Payload` enum | Your own types (direct) |
+| `Box<dyn Event>` | `Events<MyEvent>` |
+| `Pipeline` + `Process` | `Dispatcher<S>` + `EventReader<T>::read()` |
+| `Dispatcher` | `EventRegistry` |
+| `try_extract!` macro | Pattern matching on your types |
+| `Flow::Continue/Break/Drop` | Application logic |
+| `BasicEvent::new(id, data)` | `registry.send(MyEvent { ... })` |
+| `AppProcess<App>` | Direct `&mut App` access in handler |
+| `EventId` (u64) | `TypeId` (automatic) |

@@ -1,0 +1,142 @@
+use {crate::Event, std::any::Any};
+
+/// Wrapper storing the event and its monotonic index.
+#[derive(Debug)]
+pub struct EventInstance<E: Event> {
+    pub event: E,
+    pub event_count: usize,
+}
+
+/// One half of the double buffer.
+#[derive(Debug)]
+struct EventSequence<E: Event> {
+    events: Vec<EventInstance<E>>,
+    start_event_count: usize,
+}
+
+impl<E: Event> Default for EventSequence<E> {
+    fn default() -> Self {
+        Self {
+            events: Vec::new(),
+            start_event_count: 0,
+        }
+    }
+}
+
+/// Double-buffered typed event storage. Events persist for 2 update cycles.
+#[derive(Debug)]
+pub struct Events<E: Event> {
+    events_a: EventSequence<E>,
+    events_b: EventSequence<E>,
+    event_count: usize, // monotonically increasing total
+    b_is_current: bool, // which buffer is "current" (receiving sends)
+}
+
+impl<E: Event> Default for Events<E> {
+    fn default() -> Self { Self::new() }
+}
+
+impl<E: Event> Events<E> {
+    pub fn new() -> Self {
+        Self {
+            events_a: EventSequence::default(),
+            events_b: EventSequence::default(),
+            event_count: 0,
+            b_is_current: false,
+        }
+    }
+
+    pub fn send(&mut self, event: E) {
+        let event_instance = EventInstance {
+            event,
+            event_count: self.event_count,
+        };
+
+        let sequence = if self.b_is_current {
+            &mut self.events_b
+        } else {
+            &mut self.events_a
+        };
+
+        sequence.events.push(event_instance);
+        self.event_count += 1;
+    }
+
+    pub fn update(&mut self) {
+        let old = if self.b_is_current {
+            &mut self.events_a
+        } else {
+            &mut self.events_b
+        };
+
+        // Clear the old buffer (which becomes the new current)
+        old.events.clear();
+        old.start_event_count = self.event_count;
+
+        // Swap
+        self.b_is_current = !self.b_is_current;
+    }
+
+    pub fn clear(&mut self) {
+        self.events_a.events.clear();
+        self.events_b.events.clear();
+    }
+
+    pub fn len(&self) -> usize { self.events_a.events.len() + self.events_b.events.len() }
+
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
+
+    pub fn event_count(&self) -> usize { self.event_count }
+
+    fn buffers(&self) -> (&EventSequence<E>, &EventSequence<E>) {
+        if self.b_is_current {
+            (&self.events_a, &self.events_b)
+        } else {
+            (&self.events_b, &self.events_a)
+        }
+    }
+
+    pub fn iter_since(&self, last_event_count: usize) -> crate::reader::EventCursor<'_, E> {
+        let (old, current) = self.buffers();
+
+        let old_skip = last_event_count.saturating_sub(old.start_event_count);
+        let current_skip = last_event_count.saturating_sub(current.start_event_count);
+
+        let old_start = old_skip.min(old.events.len());
+        let current_start = current_skip.min(current.events.len());
+
+        let old_remaining = &old.events[old_start..];
+        let current_remaining = &current.events[current_start..];
+
+        let unread = old_remaining.len() + current_remaining.len();
+
+        crate::reader::EventCursor::new(
+            old_remaining.iter().chain(current_remaining.iter()),
+            unread,
+        )
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) trait AnyEvents: Send + Sync {
+    fn as_any(&self) -> &dyn Any;
+    fn as_any_mut(&mut self) -> &mut dyn Any;
+    fn update(&mut self);
+    fn clear(&mut self);
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool;
+}
+
+impl<E: Event> AnyEvents for Events<E> {
+    fn as_any(&self) -> &dyn Any { self }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn update(&mut self) { self.update(); }
+
+    fn clear(&mut self) { self.clear(); }
+
+    fn len(&self) -> usize { self.len() }
+
+    fn is_empty(&self) -> bool { self.is_empty() }
+}
