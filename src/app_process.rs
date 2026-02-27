@@ -248,7 +248,7 @@ impl<App: Debug> AppProcess<App> for AppPipeline<App> {
 /// assert_eq!(app.value, 42);
 /// ```
 pub struct FnAppProcess<App, F> {
-    f: F,
+    handler: F,
     _app: std::marker::PhantomData<fn(&mut App)>,
 }
 
@@ -268,7 +268,7 @@ where
     /// return a [`Flow`] indicating how the pipeline should proceed.
     pub fn new(f: F) -> Self {
         Self {
-            f,
+            handler: f,
             _app: std::marker::PhantomData,
         }
     }
@@ -279,5 +279,5 @@ where
     App: Debug,
     F: Fn(&mut App, Box<dyn Event>) -> Flow + 'static,
 {
-    fn process(&self, app: &mut App, source: Box<dyn Event>) -> Flow { (self.f)(app, source) }
+    fn process(&self, app: &mut App, source: Box<dyn Event>) -> Flow { (self.handler)(app, source) }
 }

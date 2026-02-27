@@ -14,7 +14,7 @@
 use {
     eframe::egui,
     egui_event::{
-        DataType,
+        Payload,
         Dispatcher,
         EventPayload,
         Flow,
@@ -125,7 +125,7 @@ impl eframe::App for CounterApp {
                     }
                     if ui.button("🔄 Reset").clicked() {
                         self.dispatcher
-                            .emit(Box::new(BasicEvent::new(EV_RESET, DataType::None)));
+                            .emit(Box::new(BasicEvent::new(EV_RESET, Payload::None)));
                     }
                     if ui.button("➕ Inc").clicked() {
                         self.dispatcher.emit(Box::new(BasicEvent::new(

@@ -15,7 +15,7 @@
 use {
     eframe::egui,
     egui_event::{
-        DataType,
+        Payload,
         Dispatcher,
         EventPayload,
         Flow,
@@ -60,7 +60,7 @@ impl FormApp {
             let mail = try_extract!(&elems[1], str).unwrap_or("").trim().to_owned();
             Flow::Continue(Box::new(BasicEvent::new(
                 EV_SUBMIT,
-                DataType::from((user, mail)),
+                Payload::from((user, mail)),
             )))
         })));
 
@@ -202,7 +202,7 @@ impl eframe::App for FormApp {
                     }
                     if ui.button("\u{1f5d1} Clear").clicked() {
                         self.dispatcher
-                            .emit(Box::new(BasicEvent::new(EV_CLEAR, DataType::None)));
+                            .emit(Box::new(BasicEvent::new(EV_CLEAR, Payload::None)));
                     }
                 });
             });

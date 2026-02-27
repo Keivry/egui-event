@@ -16,7 +16,7 @@
 //! ```
 
 use egui_event::{
-    DataType,
+    Payload,
     Dispatcher,
     Event,
     EventPayload,
@@ -80,7 +80,7 @@ fn math_pipeline() -> Pipeline {
     // Doubles the value component.
     p.add_stage(Box::new(FnProcess::new(|ev| {
         if let Some((module_id, value)) = extract_pair(ev.as_ref()) {
-            let out: DataType = (module_id, value * 2_i64).into();
+            let out: Payload = (module_id, value * 2_i64).into();
             Flow::Continue(Box::new(BasicEvent::new(ev.id(), out)))
         } else {
             Flow::Continue(ev)

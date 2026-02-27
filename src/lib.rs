@@ -10,7 +10,7 @@ pub mod fn_process;
 pub use {
     app_dispatcher::AppDispatcher,
     app_process::{AppPipeline, AppProcess, FnAppProcess},
-    data::DataType,
+    data::Payload,
     dispatcher::Dispatcher,
     pipeline::Pipeline,
 };
@@ -95,7 +95,7 @@ pub mod private {
 /// ## Preferred access: `try_extract!`
 ///
 /// Use the [`try_extract!`] macro as the **primary** way to read a payload.
-/// It works uniformly for all variants — primitives, strings, `Complex`, and
+/// It works uniformly for all variants — primitives, strings, `Composite`, and
 /// `Custom` — by delegating to [`as_any`](EventPayload::as_any):
 ///
 /// ```rust
@@ -121,23 +121,23 @@ pub mod private {
 /// ## Sealed trait
 ///
 /// This trait is **sealed**: you cannot implement it outside this crate.
-/// Use [`DataType`] as the payload type for `BasicEvent`, or derive [`Event`]
+/// Use [`Payload`] as the payload type for `BasicEvent`, or derive [`Event`]
 /// with `#[derive(Event)]` for your own types (the macro generates the impl).
 pub trait EventPayload: Send + Sync + private::Sealed {
     /// Returns a reference to the inner value for downcasting via [`try_extract!`].
     ///
     /// Each variant exposes its inner value for downcasting via [`try_extract!`]:
     /// primitives return a reference to the primitive, `Str` returns `&String`,
-    /// `Complex` returns `&Vec<DataType>`, `None` returns `&()`, and `Custom`
+    /// `Composite` returns `&Vec<Payload>`, `None` returns `&()`, and `Custom`
     /// returns a reference to the wrapped user type (not the `Arc` itself).
     fn as_any(&self) -> &dyn std::any::Any;
 
-    /// Returns `true` if this payload carries no data ([`DataType::None`]).
+    /// Returns `true` if this payload carries no data ([`Payload::None`]).
     fn is_none(&self) -> bool { false }
 
-    /// Access the elements of a [`DataType::Complex`] payload as a slice.
-    /// Only [`DataType::Complex`] returns `Some`; all other variants return `None`.
-    fn as_slice(&self) -> Option<&[DataType]> { None }
+    /// Access the elements of a [`Payload::Composite`] payload as a slice.
+    /// Only [`Payload::Composite`] returns `Some`; all other variants return `None`.
+    fn as_slice(&self) -> Option<&[Payload]> { None }
 }
 
 /// A dispatchable event carrying an ID and a payload.
@@ -166,7 +166,7 @@ pub trait Process: Send + Sync + std::fmt::Debug {
 /// Extract a typed payload reference from an [`EventPayload`].
 ///
 /// This is the **preferred** way to read any event payload.  It works
-/// uniformly for all [`DataType`] variants — primitives, strings, `Complex`,
+/// uniformly for all [`Payload`] variants — primitives, strings, `Composite`,
 /// and `Custom` types — by delegating to [`EventPayload::as_any`].
 ///
 /// Returns `Option<&T>`.  For string payloads use `str` as the type to get
@@ -192,14 +192,14 @@ pub trait Process: Send + Sync + std::fmt::Debug {
 /// # Custom payloads
 ///
 /// ```rust
-/// use egui_event::{DataType, Event, basic_event::BasicEvent, try_extract};
+/// use egui_event::{Payload, Event, basic_event::BasicEvent, try_extract};
 ///
 /// #[derive(Clone, PartialEq, Debug)]
 /// struct Config {
 ///     debug: bool,
 /// }
 ///
-/// let ev = BasicEvent::new(1, DataType::custom(Config { debug: true }));
+/// let ev = BasicEvent::new(1, Payload::custom(Config { debug: true }));
 /// let cfg = try_extract!(ev.data(), Config).unwrap();
 /// assert!(cfg.debug);
 /// ```

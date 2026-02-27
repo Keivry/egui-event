@@ -1,71 +1,68 @@
 //! Integration tests for egui-event.
 
 use egui_event::{
-    DataType,
     Dispatcher,
     Event,
     EventPayload,
     Flow,
+    Payload,
     Pipeline,
     basic_event::BasicEvent,
     fn_process::FnProcess,
     try_extract,
 };
 
-// ── DataType ──────────────────────────────────────────────────────────────────
+// ── Payload ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
-fn data_type_primitives() {
+fn payload_primitives() {
+    assert_eq!(try_extract!(Payload::from(true), bool).copied(), Some(true));
+    assert_eq!(try_extract!(Payload::from(42_i32), i32).copied(), Some(42));
+    assert_eq!(try_extract!(Payload::from(99_i64), i64).copied(), Some(99));
     assert_eq!(
-        try_extract!(DataType::from(true), bool).copied(),
-        Some(true)
-    );
-    assert_eq!(try_extract!(DataType::from(42_i32), i32).copied(), Some(42));
-    assert_eq!(try_extract!(DataType::from(99_i64), i64).copied(), Some(99));
-    assert_eq!(
-        try_extract!(DataType::from(7_usize), usize).copied(),
+        try_extract!(Payload::from(7_usize), usize).copied(),
         Some(7)
     );
     assert_eq!(
-        try_extract!(DataType::from(1.5_f32), f32).copied(),
+        try_extract!(Payload::from(1.5_f32), f32).copied(),
         Some(1.5)
     );
     assert_eq!(
-        try_extract!(DataType::from(2.5_f64), f64).copied(),
+        try_extract!(Payload::from(2.5_f64), f64).copied(),
         Some(2.5)
     );
     assert_eq!(
-        try_extract!(DataType::from("hello"), String).map(|s| s.as_str()),
+        try_extract!(Payload::from("hello"), String).map(|s| s.as_str()),
         Some("hello")
     );
     assert_eq!(
-        try_extract!(DataType::from(String::from("world")), String).map(|s| s.as_str()),
+        try_extract!(Payload::from(String::from("world")), String).map(|s| s.as_str()),
         Some("world")
     );
     // New integer types
-    assert_eq!(try_extract!(DataType::from(1_i8), i8).copied(), Some(1));
-    assert_eq!(try_extract!(DataType::from(-2_i16), i16).copied(), Some(-2));
-    assert_eq!(try_extract!(DataType::from(5_u8), u8).copied(), Some(5));
-    assert_eq!(try_extract!(DataType::from(6_u16), u16).copied(), Some(6));
-    assert_eq!(try_extract!(DataType::from(3_u32), u32).copied(), Some(3));
-    assert_eq!(try_extract!(DataType::from(4_u64), u64).copied(), Some(4));
+    assert_eq!(try_extract!(Payload::from(1_i8), i8).copied(), Some(1));
+    assert_eq!(try_extract!(Payload::from(-2_i16), i16).copied(), Some(-2));
+    assert_eq!(try_extract!(Payload::from(5_u8), u8).copied(), Some(5));
+    assert_eq!(try_extract!(Payload::from(6_u16), u16).copied(), Some(6));
+    assert_eq!(try_extract!(Payload::from(3_u32), u32).copied(), Some(3));
+    assert_eq!(try_extract!(Payload::from(4_u64), u64).copied(), Some(4));
 }
 
 #[test]
-fn data_type_wrong_variant_returns_none() {
-    assert_eq!(try_extract!(DataType::from(42_i32), bool), None);
-    assert_eq!(try_extract!(DataType::from(true), i32), None);
+fn payload_wrong_variant_returns_none() {
+    assert_eq!(try_extract!(Payload::from(42_i32), bool), None);
+    assert_eq!(try_extract!(Payload::from(true), i32), None);
 }
 
 #[test]
-fn data_type_is_none() {
-    assert!(DataType::None.is_none());
-    assert!(!DataType::from(0_i32).is_none());
+fn payload_is_none() {
+    assert!(Payload::None.is_none());
+    assert!(!Payload::from(0_i32).is_none());
 }
 
 #[test]
-fn data_type_complex_at() {
-    let d: DataType = (10_i32, 20_i32).into();
+fn payload_composite_at() {
+    let d: Payload = (10_i32, 20_i32).into();
     let slice = d.as_slice().unwrap();
     assert_eq!(try_extract!(slice[0], i32).copied(), Some(10));
     assert_eq!(try_extract!(slice[1], i32).copied(), Some(20));
@@ -73,8 +70,8 @@ fn data_type_complex_at() {
 }
 
 #[test]
-fn data_type_complex_triple() {
-    let d: DataType = (1_i32, 2_i64, "x").into();
+fn payload_composite_triple() {
+    let d: Payload = (1_i32, 2_i64, "x").into();
     let slice = d.as_slice().unwrap();
     assert_eq!(try_extract!(slice[0], i32).copied(), Some(1));
     assert_eq!(try_extract!(slice[1], i64).copied(), Some(2));
@@ -85,19 +82,19 @@ fn data_type_complex_triple() {
 }
 
 #[test]
-fn data_type_custom_downcast() {
+fn payload_custom_downcast() {
     #[derive(Debug, PartialEq, Clone)]
     struct Foo(i32);
 
-    let d = DataType::custom(Foo(99));
+    let d = Payload::custom(Foo(99));
     let any = d.as_any();
     let foo = any.downcast_ref::<Foo>().expect("downcast failed");
     assert_eq!(foo, &Foo(99));
 }
 
 #[test]
-fn data_type_clone() {
-    let orig = DataType::from(123_i32);
+fn payload_clone() {
+    let orig = Payload::from(123_i32);
     let cloned = orig.clone();
     assert_eq!(try_extract!(cloned, i32).copied(), Some(123));
 }
@@ -347,7 +344,7 @@ fn try_extract_macro_custom_type() {
         x: i32,
     }
 
-    let ev = BasicEvent::new(1, DataType::custom(Payload { x: 7 }));
+    let ev = BasicEvent::new(1, egui_event::Payload::custom(Payload { x: 7 }));
     let extracted = egui_event::try_extract!(ev.data(), Payload);
     assert_eq!(extracted, Some(&Payload { x: 7 }));
 }
@@ -508,26 +505,26 @@ fn dispatcher_dropped_events_counter() {
     assert_eq!(d.dropped_events(), 0);
 }
 
-// ── Dispatcher::emit_try ───────────────────────────────────────────────────
+// ── Dispatcher::try_emit ───────────────────────────────────────────────────
 
 #[test]
-fn dispatcher_emit_try_backpressure() {
+fn dispatcher_try_emit_backpressure() {
     let mut d = Dispatcher::new();
     d.register(EV_ADD, make_add_pipeline());
 
-    // emit_try succeeds when under capacity
-    let result = d.emit_try(Box::new(BasicEvent::new(EV_ADD, 1_i32)), 10);
+    // try_emit succeeds when under capacity
+    let result = d.try_emit(Box::new(BasicEvent::new(EV_ADD, 1_i32)), 10);
     assert!(result.is_ok());
     assert_eq!(d.pending_count(), 1);
 
     // Fill up to capacity
     for i in 0..9 {
-        let _ = d.emit_try(Box::new(BasicEvent::new(EV_ADD, i)), 10);
+        let _ = d.try_emit(Box::new(BasicEvent::new(EV_ADD, i)), 10);
     }
     assert_eq!(d.pending_count(), 10);
 
-    // emit_try fails when at capacity
-    let result = d.emit_try(Box::new(BasicEvent::new(EV_ADD, 99_i32)), 10);
+    // try_emit fails when at capacity
+    let result = d.try_emit(Box::new(BasicEvent::new(EV_ADD, 99_i32)), 10);
     assert!(result.is_err());
     assert_eq!(d.pending_count(), 10); // Not added
 }
@@ -725,7 +722,7 @@ fn app_dispatcher_dispatch_panic_does_not_crash() {
     // Dispatcher must still be usable after both panics.
     d.unregister(EV_ADD);
     let mut ok_p = Pipeline::new();
-    ok_p.add_stage(Box::new(FnProcess::new(|ev| Flow::Continue(ev))));
+    ok_p.add_stage(Box::new(FnProcess::new(Flow::Continue)));
     d.register(EV_ADD, ok_p);
     d.dispatch(&mut app, Box::new(BasicEvent::new(EV_ADD, 0_i32)));
     assert_eq!(d.take_productions().len(), 1);

@@ -100,7 +100,7 @@ fn main() {
 
     struct Case {
         label: &'static str,
-        payload: egui_event::DataType,
+        payload: egui_event::Payload,
         expect_kelvin: Option<f64>,
     }
 

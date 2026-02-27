@@ -229,15 +229,15 @@ impl<App: Debug> AppDispatcher<App> {
     /// const MAX: usize = 3;
     ///
     /// // Returns Ok(()) while under capacity
-    /// assert!(d.emit_try(Box::new(BasicEvent::new(1, 0_i32)), MAX).is_ok());
-    /// assert!(d.emit_try(Box::new(BasicEvent::new(1, 1_i32)), MAX).is_ok());
-    /// assert!(d.emit_try(Box::new(BasicEvent::new(1, 2_i32)), MAX).is_ok());
+    /// assert!(d.try_emit(Box::new(BasicEvent::new(1, 0_i32)), MAX).is_ok());
+    /// assert!(d.try_emit(Box::new(BasicEvent::new(1, 1_i32)), MAX).is_ok());
+    /// assert!(d.try_emit(Box::new(BasicEvent::new(1, 2_i32)), MAX).is_ok());
     ///
     /// // Returns Err(event) when at capacity
-    /// let rejected = d.emit_try(Box::new(BasicEvent::new(1, 99_i32)), MAX);
+    /// let rejected = d.try_emit(Box::new(BasicEvent::new(1, 99_i32)), MAX);
     /// assert!(rejected.is_err());
     /// ```
-    pub fn emit_try(
+    pub fn try_emit(
         &mut self,
         event: Box<dyn Event>,
         max_capacity: usize,

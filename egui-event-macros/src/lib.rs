@@ -27,7 +27,7 @@ fn fnv1a(s: &str) -> u64 {
 ///
 /// Only ASCII identifiers are supported; behaviour for non-ASCII characters is unspecified.
 fn to_screaming_snake(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 4);
+    let mut output = String::with_capacity(s.len() + 4);
     let mut chars = s.chars().peekable();
     let mut prev: Option<char> = None;
     while let Some(c) = chars.next() {
@@ -42,13 +42,13 @@ fn to_screaming_snake(s: &str) -> String {
             let prev_is_lower = prev.is_some_and(|p| p.is_lowercase() || p.is_ascii_digit());
             let next_is_lower = chars.peek().is_some_and(|n| n.is_lowercase());
             if prev_is_lower || next_is_lower {
-                out.push('_');
+                output.push('_');
             }
         }
-        out.push(c.to_ascii_uppercase());
+        output.push(c.to_ascii_uppercase());
         prev = Some(c);
     }
-    out
+    output
 }
 
 // ── Helper: parse an optional #[event_id(N)] attribute ────────────────────────
@@ -286,7 +286,7 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
             // data() arms — all variants return `self as &dyn EventPayload`.
             //
             // Returning the inner field directly is impossible because EventPayload
-            // is a sealed trait: only DataType and #[derive(Event)] types implement
+            // is a sealed trait: only Payload and #[derive(Event)] types implement
             // it. Inner field types (String, f32, etc.) do not, so casting
             // `&field as &dyn EventPayload` would fail to compile.
             //
@@ -795,7 +795,7 @@ fn expand_closure_inline(
     }
 
     // Build let-rebind statements: `let <pat> = <binding>;`
-    let mut lets: Vec<TokenStream2> = Vec::with_capacity(expected);
+    let mut let_bindings: Vec<TokenStream2> = Vec::with_capacity(expected);
 
     // Field params.
     for (pat, binding) in params[..field_bindings.len()]
@@ -805,7 +805,7 @@ fn expand_closure_inline(
         // Strip Pat::Type so we only keep the inner pattern for the let lhs,
         // but preserve any type annotation as a cast on the rhs is not needed;
         // the user can write `p: &T` and rustc will check it.
-        lets.push(quote! { let #pat = #binding; });
+        let_bindings.push(quote! { let #pat = #binding; });
     }
 
     // App param (only for AppProcess).
@@ -814,17 +814,17 @@ fn expand_closure_inline(
         // Strip outer Pat::Type annotations to avoid confusion: `app: &mut MyApp`
         // should bind `app` to the existing `app` variable.
         let app_inner_pat = strip_type_annotation(app_pat);
-        lets.push(quote! { let #app_inner_pat = app; });
+        let_bindings.push(quote! { let #app_inner_pat = app; });
     }
 
     // Source (event) param — always last.
     let src_pat = params[expected - 1];
     let src_inner_pat = strip_type_annotation(src_pat);
-    lets.push(quote! { let #src_inner_pat = source; });
+    let_bindings.push(quote! { let #src_inner_pat = source; });
 
     Ok(quote! {
         {
-            #(#lets)*
+            #(#let_bindings)*
             #body
         }
     })

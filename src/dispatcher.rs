@@ -17,8 +17,8 @@ use {
 /// [`Dispatcher::try_emit_async`].  Until then no OS threads are spawned.
 struct AsyncRuntime {
     pool: rayon::ThreadPool,
-    async_tx: SyncSender<Box<dyn Event>>,
-    async_rx: Receiver<Box<dyn Event>>,
+    production_tx: SyncSender<Box<dyn Event>>,
+    production_rx: Receiver<Box<dyn Event>>,
     lost_productions: Arc<AtomicU64>,
 }
 
@@ -234,7 +234,7 @@ impl Dispatcher {
             } else {
                 pool_size
             };
-            let (async_tx, async_rx) = mpsc::sync_channel(effective_threads * 4);
+            let (production_tx, production_rx) = mpsc::sync_channel(effective_threads * 4);
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(pool_size)
                 .panic_handler(|payload| {
@@ -249,8 +249,8 @@ impl Dispatcher {
                 .build()?;
             self.async_runtime = Some(AsyncRuntime {
                 pool,
-                async_tx,
-                async_rx,
+                production_tx,
+                production_rx,
                 lost_productions: Arc::new(AtomicU64::new(0)),
             });
         }
@@ -358,22 +358,22 @@ impl Dispatcher {
     /// // Set a maximum pending capacity of 10 events
     /// const MAX_PENDING: usize = 10;
     ///
-    /// // emit_try returns Ok(()) when under capacity
-    /// let result = d.emit_try(Box::new(BasicEvent::new(1, 0_i32)), MAX_PENDING);
+    /// // try_emit returns Ok(()) when under capacity
+    /// let result = d.try_emit(Box::new(BasicEvent::new(1, 0_i32)), MAX_PENDING);
     /// assert!(result.is_ok());
     /// assert_eq!(d.pending_count(), 1); // 1 event queued
     ///
     /// // Fill up to the limit (9 more brings total to MAX_PENDING)
     /// for i in 0..MAX_PENDING - 1 {
-    ///     let _ = d.emit_try(Box::new(BasicEvent::new(1, i as i32)), MAX_PENDING);
+    ///     let _ = d.try_emit(Box::new(BasicEvent::new(1, i as i32)), MAX_PENDING);
     /// }
     /// assert_eq!(d.pending_count(), MAX_PENDING); // exactly at capacity
     ///
-    /// // Queue is at capacity — next emit_try returns the event unchanged
-    /// let result = d.emit_try(Box::new(BasicEvent::new(1, 99_i32)), MAX_PENDING);
+    /// // Queue is at capacity — next try_emit returns the event unchanged
+    /// let result = d.try_emit(Box::new(BasicEvent::new(1, 99_i32)), MAX_PENDING);
     /// assert!(result.is_err());
     /// ```
-    pub fn emit_try(
+    pub fn try_emit(
         &mut self,
         event: Box<dyn Event>,
         max_capacity: usize,
@@ -504,7 +504,7 @@ impl Dispatcher {
             let rt = self
                 .init_runtime()
                 .expect("egui-event: rayon::ThreadPool build failed");
-            let tx = rt.async_tx.clone();
+            let tx = rt.production_tx.clone();
             let lost = Arc::clone(&rt.lost_productions);
             rt.pool.spawn(move || match pipeline.run(event) {
                 Flow::Continue(ev) | Flow::Break(ev) => {
@@ -557,7 +557,7 @@ impl Dispatcher {
         };
         #[cfg(feature = "egui")]
         let mut received = false;
-        while let Ok(product) = rt.async_rx.try_recv() {
+        while let Ok(product) = rt.production_rx.try_recv() {
             self.productions.push(product);
             #[cfg(feature = "egui")]
             {

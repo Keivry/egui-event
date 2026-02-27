@@ -12,7 +12,7 @@
 //! ```
 
 use egui_event::{
-    DataType,
+    Payload,
     Dispatcher,
     EventPayload,
     Flow,
@@ -30,12 +30,12 @@ fn main() {
     let mut dispatcher = Dispatcher::new();
 
     // ── Pipeline: increment ──────────────────────────────────────────────────
-    // The payload is a 2-element Complex: [current_value: i32, delta: i32].
+    // The payload is a 2-element Composite: [current_value: i32, delta: i32].
     // The stage unpacks the pair, computes the new value, and emits it as a
     // plain i32 production.
     let mut increment_pipeline = Pipeline::new();
     increment_pipeline.add_stage(Box::new(FnProcess::new(|ev| {
-        // as_slice() is available on &dyn EventPayload for Complex payloads.
+        // as_slice() is available on &dyn EventPayload for Composite payloads.
         if let Some(elems) = ev.data().as_slice()
             && elems.len() == 2
         {
@@ -62,7 +62,7 @@ fn main() {
     let mut counter = 0_i32;
 
     // Frame 1: increment by 5, then by 3.
-    // Payload: (current, delta) → Complex([i32, i32])
+    // Payload: (current, delta) → Composite([i32, i32])
     dispatcher.emit(Box::new(BasicEvent::new(
         COUNTER_INCREMENT,
         (counter, 5_i32),
@@ -83,8 +83,8 @@ fn main() {
     }
     assert_eq!(counter, 8, "expected 5 + 3 = 8");
 
-    // Frame 2: reset — DataType::None payload (no data needed).
-    dispatcher.emit(Box::new(BasicEvent::new(COUNTER_RESET, DataType::None)));
+    // Frame 2: reset — Payload::None payload (no data needed).
+    dispatcher.emit(Box::new(BasicEvent::new(COUNTER_RESET, Payload::None)));
     dispatcher.run();
 
     for ev in dispatcher.take_productions() {

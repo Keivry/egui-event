@@ -244,7 +244,7 @@ impl eframe::App for DeriveApp {
                 {
                     self.dispatcher.emit(Box::new(BasicEvent::new(
                         AppEvent::ADMIN_RESET_ID,
-                        egui_event::DataType::None,
+                        egui_event::Payload::None,
                     )));
                 }
                 ui.label(

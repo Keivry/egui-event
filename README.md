@@ -10,7 +10,7 @@ all processing lives in composable pipeline stages.
 
 | Crate | Description |
 |---|---|
-| `egui-event` | Core runtime: `Dispatcher`, `Pipeline`, `DataType`, traits |
+| `egui-event` | Core runtime: `Dispatcher`, `Pipeline`, `Payload`, traits |
 | `egui-event-macros` | `#[derive(Event)]` procedural macro |
 
 ## Core Concepts
@@ -26,7 +26,7 @@ UI (emit) ──► Dispatcher ──► Pipeline ──► [Stage₁] ──►
 ### `Event`
 
 Any `Send + Sync + 'static` type that carries an `EventId` (`u64`) and a
-`DataType` payload.
+`Payload` payload.
 
 ```rust
 use egui_event::{Event, try_extract, basic_event::BasicEvent};
@@ -80,27 +80,27 @@ for ev in dispatcher.take_productions() {
 }
 ```
 
-### `DataType`
+### `Payload`
 
 Typed payload enum.  Supports primitive scalars, composite values, and
 arbitrary user types via `Custom(Arc<dyn Any + Send + Sync>)`.
 
 ```rust
-use egui_event::{DataType, try_extract};
+use egui_event::{Payload, try_extract};
 
 // Primitives
-let _ = DataType::from(42_i32);
-let _ = DataType::from("hello");
+let _ = Payload::from(42_i32);
+let _ = Payload::from("hello");
 
-// Tuple → Complex — access elements via as_pair / as_triple
-let pair: DataType = (1_i32, 2_i64).into();
+// Tuple → Composite — access elements via as_pair / as_triple
+let pair: Payload = (1_i32, 2_i64).into();
 let (a, b) = pair.as_pair::<i32, i64>().unwrap();
 assert_eq!(*a, 1);
 
 // Arbitrary struct
 #[derive(Clone)]
 struct Config { debug: bool }
-let d = DataType::custom(Config { debug: true });
+let d = Payload::custom(Config { debug: true });
 let cfg = d.as_any().downcast_ref::<Config>().unwrap();
 assert!(cfg.debug);
 ```
@@ -243,7 +243,7 @@ parameter is only an initial allocation hint for `VecDeque::with_capacity`.
 
 ### `try_extract!` macro
 
-Convenience helper for downcasting a `DataType` payload.  Returns `Option<&T>`.
+Convenience helper for downcasting a `Payload` payload.  Returns `Option<&T>`.
 Use `str` as the type to extract string payloads as `Option<&str>` directly:
 
 ```rust
@@ -350,7 +350,7 @@ cargo test
 
 42 integration tests + 39 macro_derive tests + 22 doctests cover:
 
-- All `DataType` variants and `Complex`/`Custom` access
+- All `Payload` variants and `Composite`/`Custom` access
 - `Pipeline` flow control (`Continue`, `Break`, `Drop`, multi-stage ordering)
 - `Dispatcher` sync/async dispatch, multiple productions, pipeline unregistration
 - `AppProcess<App>` trait, `AppPipeline` nesting, and `FnAppProcess` closure adapter
@@ -361,7 +361,7 @@ cargo test
 | Choice | Rationale |
 |---|---|
 | `Box<dyn Process>` (no generics) | Heterogeneous stage lists; no monomorphisation explosion |
-| `DataType::Complex(Vec<DataType>)` instead of `Vec<Box<dyn Transform>>` | Free `Clone + Debug + Send + Sync`; no `dyn-clone` dependency |
-| `DataType::Custom(Arc<dyn Any>)` | Arbitrary payloads without modifying the library; `Arc` = cheap clone + thread-safe |
+| `Payload::Composite(Vec<Payload>)` instead of `Vec<Box<dyn Transform>>` | Free `Clone + Debug + Send + Sync`; no `dyn-clone` dependency |
+| `Payload::Custom(Arc<dyn Any>)` | Arbitrary payloads without modifying the library; `Arc` = cheap clone + thread-safe |
 | `thread::spawn` for async | Replaced by fixed-size thread pool; no async runtime dependency |
 | FNV-1a compile-time ID hashing | Zero runtime cost; stable across runs; collision probability negligible for typical event counts |

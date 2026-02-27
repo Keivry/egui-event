@@ -1,6 +1,6 @@
-use crate::{Event, EventId, EventPayload, data::DataType};
+use crate::{Event, EventId, EventPayload, data::Payload};
 
-/// A general-purpose [`Event`] implementation backed by [`DataType`].
+/// A general-purpose [`Event`] implementation backed by [`Payload`].
 ///
 /// Useful for quick prototyping and simple egui interactions where defining a
 /// dedicated struct is unnecessary.
@@ -16,12 +16,12 @@ use crate::{Event, EventId, EventPayload, data::DataType};
 #[derive(Clone, Debug)]
 pub struct BasicEvent {
     id: EventId,
-    data: DataType,
+    data: Payload,
 }
 
 impl BasicEvent {
-    /// Create a new event with `id` and a payload convertible into [`DataType`].
-    pub fn new<T: Into<DataType>>(id: EventId, data: T) -> Self {
+    /// Create a new event with `id` and a payload convertible into [`Payload`].
+    pub fn new<T: Into<Payload>>(id: EventId, data: T) -> Self {
         Self {
             id,
             data: data.into(),
@@ -30,7 +30,7 @@ impl BasicEvent {
 
     /// Access the raw payload without going through the trait object.
     #[must_use]
-    pub fn payload(&self) -> &DataType { &self.data }
+    pub fn payload(&self) -> &Payload { &self.data }
 }
 
 impl Event for BasicEvent {

@@ -16,7 +16,7 @@
 use {
     eframe::egui,
     egui_event::{
-        DataType,
+        Payload,
         Dispatcher,
         Flow,
         Pipeline,
@@ -216,7 +216,7 @@ impl eframe::App for PanelApp {
                     if ui.button("\u{1f4be} Save settings").clicked() {
                         self.settings_saved = false;
                         self.dispatcher
-                            .emit(Box::new(BasicEvent::new(EV_SETTINGS_SAVE, DataType::None)));
+                            .emit(Box::new(BasicEvent::new(EV_SETTINGS_SAVE, Payload::None)));
                     }
                     if self.settings_saved {
                         ui.colored_label(egui::Color32::from_rgb(34, 197, 94), "\u{2705} Saved");
@@ -230,7 +230,7 @@ impl eframe::App for PanelApp {
                     ui.horizontal(|ui| {
                         if ui.button("\u{1f5d1} Clear").clicked() {
                             self.dispatcher
-                                .emit(Box::new(BasicEvent::new(EV_LOG_CLEAR, DataType::None)));
+                                .emit(Box::new(BasicEvent::new(EV_LOG_CLEAR, Payload::None)));
                         }
                         if ui.button("\u{2795} Append test entry").clicked() {
                             self.dispatcher.emit(Box::new(BasicEvent::new(
