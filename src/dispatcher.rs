@@ -61,7 +61,9 @@ where
 ///
 /// Handlers are stored in a `Vec` in registration order. Both same-type handlers
 /// and cross-type handlers are called in **registration order** — deterministic
-/// and matching the sequence of [`on`](Self::on) calls.
+/// and matching the sequence of [`on`](Self::on) calls. Note that cross-type
+/// dispatch order follows the order in which each event type's **first** handler
+/// was registered (bucket order), not the global interleaved registration order.
 ///
 /// # Handler forms
 ///
@@ -104,7 +106,6 @@ pub struct Dispatcher<S: 'static> {
     /// for that event type in their own registration order.
     /// A new `(TypeId, bucket)` entry is appended the first time a handler
     /// for a given event type is registered via [`on`](Self::on).
-    #[allow(clippy::type_complexity)]
     handlers: Vec<(TypeId, HandlerBucket<S>)>,
     next_id: u64,
 }
@@ -158,9 +159,12 @@ impl<S: 'static> Dispatcher<S> {
     /// Searches all event-type buckets to find `id` — O(total registered handlers).
     /// Uses `Vec::remove` to preserve registration order within the same event-type bucket.
     pub fn remove_handler(&mut self, id: HandlerId) -> bool {
-        for (_, bucket) in &mut self.handlers {
-            if let Some(pos) = bucket.iter().position(|(hid, _)| *hid == id) {
-                let _ = bucket.remove(pos);
+        for i in 0..self.handlers.len() {
+            if let Some(pos) = self.handlers[i].1.iter().position(|(hid, _)| *hid == id) {
+                let _ = self.handlers[i].1.remove(pos);
+                if self.handlers[i].1.is_empty() {
+                    let _ = self.handlers.remove(i);
+                }
                 return true;
             }
         }
@@ -185,8 +189,7 @@ impl<S: 'static> Dispatcher<S> {
         let type_id = TypeId::of::<E>();
         self.handlers
             .iter()
-            .find(|(tid, _)| *tid == type_id)
-            .is_some_and(|(_, h)| !h.is_empty())
+            .any(|(tid, bucket)| *tid == type_id && !bucket.is_empty())
     }
 
     /// Returns the number of handlers registered for event type `E`.
