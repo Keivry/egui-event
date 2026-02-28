@@ -19,7 +19,6 @@ trait AnySlot<S>: Send + Sync {
     fn emit_any(&mut self, state: &mut S, event: &dyn Any);
     fn remove(&mut self, id: ObserverId) -> bool;
     fn observer_count(&self) -> usize;
-    fn clear(&mut self);
 }
 
 type ObserverEntry<S, E> = (ObserverId, Box<dyn FnMut(&mut S, &E) + Send + Sync>);
@@ -32,11 +31,12 @@ impl<S: 'static, E: Event> AnySlot<S> for TypedSlot<S, E> {
     fn as_any_mut(&mut self) -> &mut dyn Any { self }
 
     fn emit_any(&mut self, state: &mut S, event: &dyn Any) {
-        // TypeId key guarantees the downcast succeeds.
-        if let Some(e) = event.downcast_ref::<E>() {
-            for (_, obs) in &mut self.observers {
-                obs(state, e);
-            }
+        // TypeId key guarantees the downcast succeeds; a mismatch is a bug.
+        let e = event
+            .downcast_ref::<E>()
+            .expect("impossible: TypeId mismatch in Signals::emit_any");
+        for (_, obs) in &mut self.observers {
+            obs(state, e);
         }
     }
 
@@ -50,8 +50,6 @@ impl<S: 'static, E: Event> AnySlot<S> for TypedSlot<S, E> {
     }
 
     fn observer_count(&self) -> usize { self.observers.len() }
-
-    fn clear(&mut self) { self.observers.clear(); }
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -197,18 +195,16 @@ impl<S: 'static> Signals<S> {
     pub fn has_observers<E: Event>(&self) -> bool { self.observer_count::<E>() > 0 }
 
     /// Remove all observers for event type `E`.
-    pub fn clear<E: Event>(&mut self) {
-        if let Some(slot) = self.slots.get_mut(&TypeId::of::<E>()) {
-            slot.clear();
-        }
-    }
+    ///
+    /// The internal slot for `E` is removed entirely, so subsequent
+    /// [`Debug`] output will not count this type in `event_type_count`.
+    pub fn clear<E: Event>(&mut self) { self.slots.remove(&TypeId::of::<E>()); }
 
     /// Remove all observers for all event types.
-    pub fn clear_all(&mut self) {
-        for slot in self.slots.values_mut() {
-            slot.clear();
-        }
-    }
+    ///
+    /// All internal slots are dropped; subsequent [`Debug`] output will
+    /// show `event_type_count: 0`.
+    pub fn clear_all(&mut self) { self.slots.clear(); }
 }
 
 impl<S: 'static> fmt::Debug for Signals<S> {
