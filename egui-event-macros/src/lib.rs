@@ -94,6 +94,9 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
 ///
 /// - Only supported on enums.
 /// - Generic parameters (type and lifetime) are not supported.
+/// - Field and variant **attributes** (e.g. `#[serde(rename)]`, `#[doc = "..."]`) are **not**
+///   propagated to the generated structs. Annotate the generated types directly if you need
+///   attributes on them.
 ///
 /// # Example
 ///

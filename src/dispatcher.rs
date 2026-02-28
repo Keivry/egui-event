@@ -59,11 +59,11 @@ where
 /// Each handler owns an independent [`EventReader`], tracking its read position
 /// so it only processes events it hasn't seen yet.
 ///
-/// Handlers are stored in a `Vec` in registration order. Both same-type handlers
-/// and cross-type handlers are called in **registration order** — deterministic
-/// and matching the sequence of [`on`](Self::on) calls. Note that cross-type
-/// dispatch order follows the order in which each event type's **first** handler
-/// was registered (bucket order), not the global interleaved registration order.
+/// Handlers are stored in a `Vec` of event-type buckets. Handlers for the
+/// **same event type** are called in registration order within their bucket.
+/// When multiple event types are in play, buckets are iterated in the order
+/// their event type's **first** handler was registered — so registering
+/// `A1`, `B1`, `A2` produces call order `A1, A2, B1` (not `A1, B1, A2`).
 ///
 /// # Handler forms
 ///
