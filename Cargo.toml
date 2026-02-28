@@ -37,3 +37,6 @@ name = "03_dispatcher"
 
 [[example]]
 name = "04_egui_app"
+
+[[example]]
+name = "05_combined"
