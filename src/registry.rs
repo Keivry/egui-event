@@ -3,7 +3,7 @@ use {
         Event,
         events::{AnyEvents, Events},
     },
-    std::{any::TypeId, collections::HashMap},
+    std::{any::{TypeId, type_name}, collections::HashMap},
 };
 
 pub struct EventRegistry {
@@ -36,11 +36,11 @@ impl EventRegistry {
     }
 
     pub fn events<E: Event>(&self) -> &Events<E> {
-        self.try_events().expect("Event type not registered")
+        self.try_events().unwrap_or_else(|| panic!("Event type '{}' not registered", type_name::<E>()))
     }
 
     pub fn events_mut<E: Event>(&mut self) -> &mut Events<E> {
-        self.try_events_mut().expect("Event type not registered")
+        self.try_events_mut().unwrap_or_else(|| panic!("Event type '{}' not registered", type_name::<E>()))
     }
 
     pub fn try_events<E: Event>(&self) -> Option<&Events<E>> { self.get_storage::<E>() }

@@ -8,7 +8,7 @@
 // so Rust's split-field borrowing allows:
 //   self.dispatcher.dispatch(&mut self.state, &self.registry)   ← compiles fine
 //
-// Run: cargo run --example 04_egui_app --features egui
+// Run: cargo run --example 04_egui_app
 
 use {
     eframe::egui,
@@ -94,7 +94,6 @@ impl MyApp {
         dispatcher.on(AppState::on_reset);
         dispatcher.on(AppState::on_set_step);
 
-        // Using EventRegistry::new() — egui context can be set later via set_egui_ctx()
         let registry = EventRegistry::new();
 
         Self {

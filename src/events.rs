@@ -4,7 +4,7 @@ use {crate::Event, std::any::Any};
 #[derive(Debug)]
 pub struct EventInstance<E: Event> {
     pub event: E,
-    pub event_count: usize,
+    pub(crate) event_count: usize,
 }
 
 /// One half of the double buffer.
@@ -97,6 +97,24 @@ impl<E: Event> Events<E> {
     }
 
     pub fn iter_since(&self, last_event_count: usize) -> crate::reader::EventCursor<'_, E> {
+        self.iter_since_impl(last_event_count, None)
+    }
+
+    /// Like [`iter_since`], but writes the cursor back into `tracker` as events
+    /// are yielded. Used by [`EventReader::read`] for lazy cursor advancement.
+    pub(crate) fn iter_since_tracked<'a>(
+        &'a self,
+        last_event_count: usize,
+        tracker: &'a mut usize,
+    ) -> crate::reader::EventCursor<'a, E> {
+        self.iter_since_impl(last_event_count, Some(tracker))
+    }
+
+    fn iter_since_impl<'a>(
+        &'a self,
+        last_event_count: usize,
+        tracker: Option<&'a mut usize>,
+    ) -> crate::reader::EventCursor<'a, E> {
         let (old, current) = self.buffers();
 
         let old_skip = last_event_count.saturating_sub(old.start_event_count);
@@ -113,18 +131,16 @@ impl<E: Event> Events<E> {
         crate::reader::EventCursor::new(
             old_remaining.iter().chain(current_remaining.iter()),
             unread,
+            tracker,
         )
     }
 }
 
-#[allow(dead_code)]
 pub(crate) trait AnyEvents: Send + Sync {
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
     fn update(&mut self);
     fn clear(&mut self);
-    fn len(&self) -> usize;
-    fn is_empty(&self) -> bool;
 }
 
 impl<E: Event> AnyEvents for Events<E> {
@@ -135,8 +151,4 @@ impl<E: Event> AnyEvents for Events<E> {
     fn update(&mut self) { self.update(); }
 
     fn clear(&mut self) { self.clear(); }
-
-    fn len(&self) -> usize { self.len() }
-
-    fn is_empty(&self) -> bool { self.is_empty() }
 }

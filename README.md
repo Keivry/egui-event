@@ -8,7 +8,7 @@ Decouple UI interactions from business logic with compile-time type safety — n
 
 | Crate | Description |
 |---|---|
-| `egui-event` | Core: `Events<T>`, `EventReader<T>`, `EventRegistry`, `Dispatcher<S>` |
+| `egui-event` | Core: `Events<T>`, `EventReader<T>`, `EventRegistry`, `Dispatcher<S>`, `Signal<E>` |
 | `egui-event-macros` | `#[derive(Event)]` procedural macro |
 
 ## Core Concepts
@@ -17,6 +17,10 @@ Decouple UI interactions from business logic with compile-time type safety — n
 UI (send) ──► EventRegistry ──► Events<Login> ──► EventReader<Login> ──► handler (manual poll)
                              ├── Events<Auth>  ──► EventReader<Auth>  ──► handler (manual poll)
                              └── Events<Ui>    ──► Dispatcher<App>   ──► App::on_ui (auto-route)
+
+Signal<E> ──► emit(event) ──► observer A (immediate)
+                          ├── observer B (immediate)
+                          └── observer C (immediate)
 ```
 
 ### `Event` trait
@@ -83,6 +87,8 @@ assert_eq!(events.len(), 0);
 ### `EventReader<E>` — cursor-based reading
 
 Each reader independently tracks its position. Multiple readers per event type work correctly.
+
+The cursor advances **lazily** — events you don't iterate remain unread and will be returned on the next `read()` call.
 
 ```rust
 use egui_event::{Event, EventReader, Events};
@@ -172,15 +178,6 @@ if ui.button("Go").clicked() {
 }
 ```
 
-#### egui context integration
-
-When constructed with an `egui::Context`, the registry automatically requests repaint on every `send()`:
-
-```rust,ignore
-let registry = EventRegistry::with_egui_ctx(ctx.clone());
-// Every registry.send(...) now calls ctx.request_repaint()
-```
-
 ### Borrow checker pattern
 
 Reading events (`&Events<E>`) and writing to `EventRegistry` (`&mut self`) can't happen simultaneously. Collect events first, then send new ones:
@@ -196,7 +193,7 @@ for login in logins {
 
 ### `Dispatcher<S>` — event → handler routing
 
-Automatically dispatches events to registered handlers. Accepts free functions, `Type::method`, and closures — all unified under `FnMut(&mut S, &E)`.
+Automatically dispatches events to registered handlers. Accepts free functions, `Type::method`, and closures — all unified under `FnMut(&mut S, &E)`. Handlers are called in **registration order** (deterministic).
 
 ```rust
 use egui_event::{Dispatcher, Event, EventRegistry};
@@ -245,16 +242,52 @@ assert!(app.user.is_none());
 
 Each handler owns an independent `EventReader`, so multiple handlers for the same event type each track their own read position. Handlers only see events they haven't processed yet.
 
+### `Signal<E>` — immediate observer dispatch
+
+`Signal<E>` is inspired by Bevy's Observer pattern. Unlike `Events<E>`, there is no buffering, no frame lifecycle, and no cursor. Observers are called **synchronously at the point of `emit()`** in registration order.
+
+Use `Signal<E>` for reactive callbacks that must fire immediately (e.g., state-change notifications, reactive UI updates outside the frame loop).
+
+```rust
+use egui_event::{Event, Signal};
+
+struct Clicked(String);
+impl Event for Clicked {}
+
+let mut sig: Signal<Clicked> = Signal::new();
+
+// Register observers — returns ObserverId for later removal
+let id = sig.observe(|e: &Clicked| println!("clicked: {}", e.0));
+sig.observe(|e: &Clicked| println!("also clicked: {}", e.0));
+
+sig.emit(Clicked("button".to_string()));
+// prints: "clicked: button"
+// prints: "also clicked: button"
+
+// Remove a specific observer
+sig.remove(id);
+sig.emit(Clicked("button".to_string()));
+// prints only: "also clicked: button"
+```
+
+| | `Events<E>` + `EventReader<E>` | `Signal<E>` |
+|---|---|---|
+| Dispatch | Deferred (next poll) | Immediate (at `emit`) |
+| Storage | Double-buffered | None |
+| Reader pattern | Cursor (pull) | Observer (push) |
+| Multiple consumers | Independent cursors | All observers called |
+| Observer removal | N/A | Per-observer via `ObserverId` |
+| Use case | Frame-based game/UI loops | Reactive callbacks |
+
 ## Feature Flags
 
 | Feature | Default | Description |
 |---|---|---|
 | `macros` | off | Re-exports `egui-event-macros` (`#[derive(Event)]`) |
-| `egui` | off | Enables `egui::Context` integration for auto-repaint |
 
 ```toml
 [dependencies]
-egui-event = { version = "0.3", features = ["macros", "egui"] }
+egui-event = { version = "0.3", features = ["macros"] }
 ```
 
 ## Testing
@@ -263,14 +296,15 @@ egui-event = { version = "0.3", features = ["macros", "egui"] }
 cargo test
 ```
 
-39 integration tests + 6 macro_derive tests cover:
+Integration tests + unit tests cover:
 
 - `Events<E>` double-buffering, send, update, clear, persistence across cycles
-- `EventReader<E>` cursor tracking, multiple independent readers, cross-frame reads
+- `EventReader<E>` cursor tracking, lazy advancement, partial consumption, multiple independent readers, cross-frame reads
 - `EventCursor` exact-size iteration
 - `EventRegistry` auto-registration, typed access, update cycles, clear
 - `#[derive(Event)]` for structs, enums, and generics
 - `Dispatcher<S>` fn/method/closure handlers, multi-handler, cursor tracking, frame survival
+- `Signal<E>` observer registration, immediate dispatch, observer removal, ordering
 
 ## Design trade-offs
 
@@ -278,11 +312,14 @@ cargo test
 |---|---|
 | `Events<E>` generic (no `dyn`) | Compile-time type safety; zero-cost reads; no downcasting |
 | Double-buffering (2 cycles) | Events survive across frame boundaries; readers never miss |
+| Lazy cursor advancement | Partial iteration leaves unconsumed events available on next `read()` |
 | `EventRegistry` with `TypeId` key | Single-owner registry; type-erased storage with type-safe accessors |
 | No `rayon` / thread pool | Synchronous by design; async concerns belong in the application layer |
 | Marker trait `Event` (no methods) | Maximum flexibility; any `Send + Sync + 'static` type qualifies |
 | `EventReader` cursor (not subscription) | Multiple readers per event type; no callback registration overhead |
 | `Dispatcher<S>` with `FnMut(&mut S, &E)` | Handler routing separated from storage; `&mut S` + `&EventRegistry` avoids borrow conflict |
+| `Dispatcher` uses `Vec` (not `HashMap`) | Deterministic dispatch order matching registration sequence |
+| `Signal<E>` immediate dispatch | Complements buffered `Events<E>` for reactive/callback patterns |
 
 ## Migration from v0.2
 

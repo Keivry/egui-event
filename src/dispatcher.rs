@@ -1,6 +1,6 @@
 use {
     crate::{Event, EventReader, EventRegistry},
-    std::{any::TypeId, collections::HashMap, marker::PhantomData},
+    std::{any::TypeId, marker::PhantomData},
 };
 
 /// Type-erased handler trait.
@@ -33,6 +33,9 @@ where
 /// Each handler owns an independent [`EventReader`], tracking its read position
 /// so it only processes events it hasn't seen yet.
 ///
+/// Handlers are called in **registration order** across all event types — the
+/// order is deterministic and matches the sequence of [`on`](Self::on) calls.
+///
 /// # Handler forms
 ///
 /// All of the following work as handlers:
@@ -49,7 +52,10 @@ where
 /// dispatcher.on(|app: &mut App, e: &Login| { ... });
 /// ```
 pub struct Dispatcher<S: 'static> {
-    handlers: HashMap<TypeId, Vec<Box<dyn AnyHandler<S>>>>,
+    /// Handlers stored in a `Vec` (not `HashMap`) to guarantee deterministic
+    /// dispatch order across event types, matching registration order.
+    #[allow(clippy::type_complexity)]
+    handlers: Vec<(TypeId, Vec<Box<dyn AnyHandler<S>>>)>,
 }
 
 impl<S: 'static> Default for Dispatcher<S> {
@@ -60,7 +66,7 @@ impl<S: 'static> Dispatcher<S> {
     /// Creates an empty dispatcher with no handlers.
     pub fn new() -> Self {
         Self {
-            handlers: HashMap::new(),
+            handlers: Vec::new(),
         }
     }
 
@@ -77,10 +83,12 @@ impl<S: 'static> Dispatcher<S> {
             reader: EventReader::new(),
             _phantom: PhantomData,
         };
-        self.handlers
-            .entry(TypeId::of::<E>())
-            .or_default()
-            .push(Box::new(typed));
+        let type_id = TypeId::of::<E>();
+        if let Some((_, bucket)) = self.handlers.iter_mut().find(|(id, _)| *id == type_id) {
+            bucket.push(Box::new(typed));
+        } else {
+            self.handlers.push((type_id, vec![Box::new(typed)]));
+        }
     }
 
     /// Dispatch all pending events to their registered handlers.
@@ -88,7 +96,7 @@ impl<S: 'static> Dispatcher<S> {
     /// Each handler only sees events it hasn't processed yet (cursor-based).
     /// Call this once per frame, after [`EventRegistry::update`].
     pub fn dispatch(&mut self, state: &mut S, registry: &EventRegistry) {
-        for handlers in self.handlers.values_mut() {
+        for (_, handlers) in &mut self.handlers {
             for handler in handlers.iter_mut() {
                 handler.dispatch(state, registry);
             }
@@ -98,13 +106,17 @@ impl<S: 'static> Dispatcher<S> {
     /// Returns `true` if any handler is registered for event type `E`.
     pub fn has_handler<E: Event>(&self) -> bool {
         self.handlers
-            .get(&TypeId::of::<E>())
-            .is_some_and(|h| !h.is_empty())
+            .iter()
+            .find(|(id, _)| *id == TypeId::of::<E>())
+            .is_some_and(|(_, h)| !h.is_empty())
     }
 
     /// Returns the number of handlers registered for event type `E`.
     pub fn handler_count<E: Event>(&self) -> usize {
-        self.handlers.get(&TypeId::of::<E>()).map_or(0, Vec::len)
+        self.handlers
+            .iter()
+            .find(|(id, _)| *id == TypeId::of::<E>())
+            .map_or(0, |(_, h)| h.len())
     }
 
     /// Removes all registered handlers.

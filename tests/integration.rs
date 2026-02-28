@@ -1,4 +1,4 @@
-use egui_event::{Event, EventReader, EventRegistry, Events};
+use egui_event::{Event, EventReader, EventRegistry, Events, Signal};
 use egui_event::Dispatcher;
 
 // Test event types
@@ -591,4 +591,56 @@ fn dispatcher_survives_update_cycle() {
     // Frame 3: no new events
     dispatcher.dispatch(&mut app, &registry);
     assert_eq!(app.counts, vec![1, 2]); // unchanged
+}
+
+
+// ── Signal<E> ───────────────────────────────────────────────────────────────
+
+#[test]
+fn signal_emit_calls_observer() {
+    use std::sync::{Arc, Mutex};
+    let mut sig = Signal::<Count>::new();
+    let received: Arc<Mutex<Vec<i32>>> = Arc::new(Mutex::new(Vec::new()));
+    let recv = received.clone();
+    sig.observe(move |e: &Count| recv.lock().unwrap().push(e.0));
+    sig.emit(Count(1));
+    sig.emit(Count(2));
+    assert_eq!(*received.lock().unwrap(), vec![1, 2]);
+}
+
+#[test]
+fn signal_remove_observer() {
+    use std::sync::{Arc, Mutex};
+    let mut sig = Signal::<Count>::new();
+    let count: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
+    let c = count.clone();
+    let id = sig.observe(move |_: &Count| *c.lock().unwrap() += 1);
+    sig.emit(Count(0));
+    assert_eq!(*count.lock().unwrap(), 1);
+    assert!(sig.remove(id));
+    sig.emit(Count(0));
+    assert_eq!(*count.lock().unwrap(), 1); // not called again
+}
+
+#[test]
+fn reader_partial_consume_re_reads_unconsumed() {
+    // Verifies the lazy cursor: events not yielded by `next()` remain unread.
+    let mut events = Events::<Count>::new();
+    let mut reader = EventReader::<Count>::new();
+
+    events.send(Count(10));
+    events.send(Count(20));
+    events.send(Count(30));
+
+    // Only consume the first event from the cursor.
+    {
+        let mut cursor = reader.read(&events);
+        let first = cursor.next();
+        assert_eq!(first.map(|c| c.0), Some(10));
+        // Drop cursor here — Count(20) and Count(30) were not yielded.
+    }
+
+    // Re-reading should only yield the unconsumed events.
+    let remaining: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+    assert_eq!(remaining, vec![20, 30]);
 }
