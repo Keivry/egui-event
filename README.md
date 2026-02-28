@@ -8,7 +8,7 @@ Decouple UI interactions from business logic with compile-time type safety — n
 
 | Crate | Description |
 |---|---|
-| `egui-event` | Core: `Events<T>`, `EventReader<T>`, `EventRegistry`, `Dispatcher<S>`, `Signal<E>`, `SignalRegistry<S>` |
+| `egui-event` | Core: `Events<T>`, `EventReader<T>`, `EventRegistry`, `Dispatcher<S>`, `Signal<E>`, `Signals<S>` |
 | `egui-event-macros` | `#[derive(Event)]` procedural macro |
 
 ## Core Concepts
@@ -22,7 +22,7 @@ Signal<E> ──► emit(event) ──► observer A (immediate)
                           ├── observer B (immediate)
                           └── observer C (immediate)
 
-SignalRegistry<S> ──► emit<Login>(state, ev) ──► observer A(state, ev)
+Signals<S> ──► emit<Login>(state, ev) ──► observer A(state, ev)
                   └── emit<Logout>(state, ev) ──► observer B(state, ev)
 ```
 
@@ -284,9 +284,9 @@ sig.emit(&Clicked("button".to_string()));
 | Observer removal | N/A | Per-observer via `ObserverId` |
 | Use case | Frame-based game/UI loops | Reactive callbacks |
 
-### `SignalRegistry<S>` — multi-type immediate observer hub
+### `Signals<S>` — multi-type immediate observer hub
 
-`SignalRegistry<S>` manages observers for **multiple event types** in one registry, each observer
+`Signals<S>` manages observers for **multiple event types** in one registry, each observer
 receiving shared mutable state `S`. Observers fire **synchronously at the point of `emit()`**
 in registration order — no buffering, no frame lifecycle.
 
@@ -294,7 +294,7 @@ Use it when you want `Signal<E>`-style immediacy across many event types without
 `Signal<E>` field for each one.
 
 ```rust
-use egui_event::{Event, SignalRegistry};
+use egui_event::{Event, Signals};
 
 struct Login { username: String }
 impl Event for Login {}
@@ -305,7 +305,7 @@ impl Event for Logout {}
 #[derive(Default)]
 struct App { user: Option<String> }
 
-let mut registry = SignalRegistry::<App>::new();
+let mut registry = Signals::<App>::new();
 let mut app = App::default();
 
 let _ = registry.observe(|app: &mut App, e: &Login| {
@@ -325,7 +325,7 @@ assert!(app.user.is_none());
 registry.remove(logout_id);
 ```
 
-| | `Signal<E>` | `Dispatcher<S>` | `SignalRegistry<S>` |
+| | `Signal<E>` | `Dispatcher<S>` | `Signals<S>` |
 |---|---|---|---|
 | Observer signature | `FnMut(&E)` | `FnMut(&mut S, &E)` | `FnMut(&mut S, &E)` |
 | Dispatch | Immediate | Deferred (buffered) | Immediate |
@@ -359,7 +359,7 @@ Integration tests + unit tests cover:
 - `#[derive(Event)]` for structs, enums, and generics
 - `Dispatcher<S>` fn/method/closure handlers, multi-handler, cursor tracking, frame survival
 - `Signal<E>` observer registration, immediate dispatch, observer removal, ordering
-- `SignalRegistry<S>` multi-type immediate dispatch, state access, observer lifecycle
+- `Signals<S>` multi-type immediate dispatch, state access, observer lifecycle
 
 ## Design trade-offs
 
@@ -374,7 +374,7 @@ Integration tests + unit tests cover:
 | `EventReader` cursor (not subscription) | Multiple readers per event type; no callback registration overhead |
 | `Dispatcher<S>` with `FnMut(&mut S, &E)` | Handler routing separated from storage; `&mut S` + `&EventRegistry` avoids borrow conflict |
 | `Dispatcher<S>` uses `Vec` for handler storage | Deterministic cross-type dispatch order; handlers for all event types called in registration order |
-| `Signal<E>` / `SignalRegistry<S>` immediate dispatch | Complements buffered `Events<E>` for reactive/callback patterns; `SignalRegistry<S>` adds multi-type + state access |
+| `Signal<E>` / `Signals<S>` immediate dispatch | Complements buffered `Events<E>` for reactive/callback patterns; `Signals<S>` adds multi-type + state access |
 
 ## Migration from v0.2
 

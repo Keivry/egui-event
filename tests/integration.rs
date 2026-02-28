@@ -1,4 +1,4 @@
-use egui_event::{Dispatcher, Event, EventReader, EventRegistry, Events, Signal, SignalRegistry};
+use egui_event::{Dispatcher, Event, EventReader, EventRegistry, Events, Signal, Signals};
 
 // Test event types
 struct Ping;
@@ -699,7 +699,7 @@ fn dispatcher_remove_handler() {
     assert_eq!(app.pings, 1); // unchanged
 }
 
-// ── SignalRegistry<S> ───────────────────────────────────────────────────────
+// ── Signals<S> ───────────────────────────────────────────────────────────────
 
 #[derive(Default)]
 struct AppState {
@@ -715,14 +715,14 @@ impl Event for Reset {}
 
 #[test]
 fn signal_registry_new_is_empty() {
-    let reg = SignalRegistry::<AppState>::new();
+    let reg = Signals::<AppState>::new();
     assert!(!reg.has_observers::<Increment>());
     assert_eq!(reg.observer_count::<Increment>(), 0);
 }
 
 #[test]
 fn signal_registry_observe_and_emit() {
-    let mut reg = SignalRegistry::<AppState>::new();
+    let mut reg = Signals::<AppState>::new();
     let mut state = AppState::default();
     let _ = reg.observe(|s: &mut AppState, e: &Increment| {
         s.value += e.0;
@@ -735,7 +735,7 @@ fn signal_registry_observe_and_emit() {
 
 #[test]
 fn signal_registry_emit_multiple_observers_in_order() {
-    let mut reg = SignalRegistry::<Vec<i32>>::new();
+    let mut reg = Signals::<Vec<i32>>::new();
     let mut log: Vec<i32> = Vec::new();
     let _ = reg.observe(|v: &mut Vec<i32>, _e: &Ping| v.push(1));
     let _ = reg.observe(|v: &mut Vec<i32>, _e: &Ping| v.push(2));
@@ -746,7 +746,7 @@ fn signal_registry_emit_multiple_observers_in_order() {
 
 #[test]
 fn signal_registry_emit_unregistered_type_is_noop() {
-    let mut reg = SignalRegistry::<AppState>::new();
+    let mut reg = Signals::<AppState>::new();
     let mut state = AppState::default();
     // emit with no observers — must not panic
     reg.emit(&mut state, &Increment(99));
@@ -755,7 +755,7 @@ fn signal_registry_emit_unregistered_type_is_noop() {
 
 #[test]
 fn signal_registry_multiple_event_types_independent() {
-    let mut reg = SignalRegistry::<AppState>::new();
+    let mut reg = Signals::<AppState>::new();
     let mut state = AppState::default();
     let _ = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0);
     let _ = reg.observe(|s: &mut AppState, _e: &Reset| {
@@ -773,7 +773,7 @@ fn signal_registry_multiple_event_types_independent() {
 
 #[test]
 fn signal_registry_remove_observer() {
-    let mut reg = SignalRegistry::<AppState>::new();
+    let mut reg = Signals::<AppState>::new();
     let mut state = AppState::default();
     let id_a = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0);
     let _id_b = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0 * 2);
@@ -787,7 +787,7 @@ fn signal_registry_remove_observer() {
 
 #[test]
 fn signal_registry_remove_returns_false_unknown_id() {
-    let mut reg = SignalRegistry::<AppState>::new();
+    let mut reg = Signals::<AppState>::new();
     // Manufacture an ObserverId that was never issued by this registry.
     // We register one observer to get a real id, then remove it, then try again.
     let id = reg.observe(|_s: &mut AppState, _e: &Increment| {});
@@ -797,7 +797,7 @@ fn signal_registry_remove_returns_false_unknown_id() {
 
 #[test]
 fn signal_registry_observer_count_and_has_observers() {
-    let mut reg = SignalRegistry::<AppState>::new();
+    let mut reg = Signals::<AppState>::new();
     assert_eq!(reg.observer_count::<Increment>(), 0);
     assert!(!reg.has_observers::<Increment>());
     let _ = reg.observe(|_s: &mut AppState, _e: &Increment| {});
@@ -809,7 +809,7 @@ fn signal_registry_observer_count_and_has_observers() {
 
 #[test]
 fn signal_registry_clear_type() {
-    let mut reg = SignalRegistry::<AppState>::new();
+    let mut reg = Signals::<AppState>::new();
     let mut state = AppState::default();
     let _ = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0);
     let _ = reg.observe(|s: &mut AppState, _e: &Reset| s.value = -1);
@@ -825,7 +825,7 @@ fn signal_registry_clear_type() {
 
 #[test]
 fn signal_registry_clear_all() {
-    let mut reg = SignalRegistry::<AppState>::new();
+    let mut reg = Signals::<AppState>::new();
     let mut state = AppState::default();
     let _ = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0);
     let _ = reg.observe(|s: &mut AppState, _e: &Reset| s.value = -1);
@@ -837,13 +837,13 @@ fn signal_registry_clear_all() {
 
 #[test]
 fn signal_registry_default() {
-    let reg = SignalRegistry::<AppState>::default();
+    let reg = Signals::<AppState>::default();
     assert_eq!(reg.observer_count::<Increment>(), 0);
 }
 
 #[test]
 fn signal_registry_observer_id_globally_unique() {
-    let mut reg = SignalRegistry::<AppState>::new();
+    let mut reg = Signals::<AppState>::new();
     let id1 = reg.observe(|_s: &mut AppState, _e: &Increment| {});
     let id2 = reg.observe(|_s: &mut AppState, _e: &Reset| {});
     let id3 = reg.observe(|_s: &mut AppState, _e: &Increment| {});

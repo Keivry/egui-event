@@ -58,14 +58,14 @@ impl<S: 'static, E: Event> AnySlot<S> for TypedSlot<S, E> {
 
 /// Multi-type immediate-dispatch signal hub with shared mutable state.
 ///
-/// `SignalRegistry<S>` collects observers keyed by event type, similar to how
+/// `Signals<S>` collects observers keyed by event type, similar to how
 /// [`EventRegistry`](crate::EventRegistry) collects [`Events<E>`](crate::Events)
 /// storages. Unlike [`Dispatcher<S>`](crate::Dispatcher), there is no buffering:
 /// observers are called **synchronously at the point of [`emit`](Self::emit)**.
 ///
 /// # Comparison with `Signal<E>` and `Dispatcher<S>`
 ///
-/// | | [`Signal<E>`](crate::Signal) | [`Dispatcher<S>`](crate::Dispatcher) | `SignalRegistry<S>` |
+/// | | [`Signal<E>`](crate::Signal) | [`Dispatcher<S>`](crate::Dispatcher) | `Signals<S>` |
 /// |---|---|---|---|
 /// | Observer signature | `FnMut(&E)` | `FnMut(&mut S, &E)` | `FnMut(&mut S, &E)` |
 /// | Dispatch | Immediate | Deferred (buffered) | Immediate |
@@ -75,7 +75,7 @@ impl<S: 'static, E: Event> AnySlot<S> for TypedSlot<S, E> {
 /// # Example
 ///
 /// ```rust
-/// use egui_event::{Event, SignalRegistry};
+/// use egui_event::{Event, Signals};
 ///
 /// struct Login {
 ///     username: String,
@@ -90,7 +90,7 @@ impl<S: 'static, E: Event> AnySlot<S> for TypedSlot<S, E> {
 ///     user: Option<String>,
 /// }
 ///
-/// let mut registry = SignalRegistry::<App>::new();
+/// let mut registry = Signals::<App>::new();
 /// let mut app = App::default();
 ///
 /// let _ = registry.observe(|app: &mut App, e: &Login| {
@@ -113,18 +113,18 @@ impl<S: 'static, E: Event> AnySlot<S> for TypedSlot<S, E> {
 ///
 /// registry.remove(logout_id);
 /// ```
-pub struct SignalRegistry<S: 'static> {
+pub struct Signals<S: 'static> {
     slots: AHashMap<TypeId, Box<dyn AnySlot<S>>>,
     /// Monotonically increasing counter; makes every [`ObserverId`] globally
     /// unique within this registry instance.
     next_id: u64,
 }
 
-impl<S: 'static> Default for SignalRegistry<S> {
+impl<S: 'static> Default for Signals<S> {
     fn default() -> Self { Self::new() }
 }
 
-impl<S: 'static> SignalRegistry<S> {
+impl<S: 'static> Signals<S> {
     /// Creates an empty registry with no observers.
     pub fn new() -> Self {
         Self {
@@ -156,7 +156,7 @@ impl<S: 'static> SignalRegistry<S> {
             })
             .as_any_mut()
             .downcast_mut::<TypedSlot<S, E>>()
-            .expect("impossible: TypeId mismatch in SignalRegistry")
+            .expect("impossible: TypeId mismatch in Signals")
             .observers
             .push((id, Box::new(f)));
 
@@ -211,10 +211,10 @@ impl<S: 'static> SignalRegistry<S> {
     }
 }
 
-impl<S: 'static> fmt::Debug for SignalRegistry<S> {
+impl<S: 'static> fmt::Debug for Signals<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let total: usize = self.slots.values().map(|s| s.observer_count()).sum();
-        f.debug_struct("SignalRegistry")
+        f.debug_struct("Signals")
             .field("event_type_count", &self.slots.len())
             .field("total_observers", &total)
             .finish_non_exhaustive()

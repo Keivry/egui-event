@@ -3,7 +3,7 @@ mod events;
 mod reader;
 mod registry;
 mod signal;
-mod signal_registry;
+mod signals;
 
 pub use {
     dispatcher::{Dispatcher, HandlerId},
@@ -11,7 +11,7 @@ pub use {
     reader::{EventCursor, EventReader},
     registry::EventRegistry,
     signal::{ObserverId, Signal},
-    signal_registry::SignalRegistry,
+    signals::Signals,
 };
 
 /// Marker trait for event types.

@@ -1,4 +1,4 @@
-//! Example 05: Dispatcher<S> + SignalRegistry<S> — combined pattern
+//! Example 05: Dispatcher<S> + Signals<S> — combined pattern
 //!
 //! Demonstrates the two-layer architecture for egui apps:
 //!
@@ -16,20 +16,20 @@
 //!  └──────────────────────────────────────────────────────────────────────┘
 //!                               │  synchronously, still inside dispatch()
 //!                               ▼
-//!  ┌─ SignalRegistry ─────────────────────────────────────────────────────────────────┐
+//!  ┌─ Signals ────────────────────────────────────────────────────────────────────────┐
 //!  │  observer A: state.done_count = tasks.filter(done).count()             │
 //!  │  observer B: state.status     = “2 / 5 completed”  ← reads A’s result │
 //!  └─────────────────────────────────────────────────────────────────┘
 //!
 //! Key insight:
 //!   Dispatcher     = UI → logic      (deferred,  once per frame, never misses)
-//!   SignalRegistry = logic → reactive (immediate, inside handler, no buffer)
+//!   Signals        = logic → reactive (immediate, inside handler, no buffer)
 //!
 //! Run: cargo run --example 05_combined
 
 use {
     eframe::egui,
-    egui_event::{Dispatcher, Event, EventRegistry, SignalRegistry},
+    egui_event::{Dispatcher, Event, EventRegistry, Signals},
     std::mem,
 };
 
@@ -51,7 +51,7 @@ impl Event for ToggleTask {}
 struct ClearCompleted;
 impl Event for ClearCompleted {}
 
-// ── Immediate state signals (emitted from handlers via SignalRegistry) ────────
+// ── Immediate state signals (emitted from handlers via Signals) ────────────
 
 /// Fired inside every handler that mutates the task list.
 /// Reactive observers use it to re-derive stats and status text.
@@ -71,7 +71,7 @@ struct AppState {
     tasks: Vec<Task>,
     next_id: usize,
 
-    // Derived fields — always kept in sync by SignalRegistry observers.
+    // Derived fields — always kept in sync by Signals observers.
     done_count: usize,
     status: String,
 
@@ -82,12 +82,12 @@ struct AppState {
     // Solution: mem::take() — move signals out, emit (observers mutate self
     // freely), then move signals back. During emit, self.signals is the Default
     // (empty registry), so reentrancy through signals is a harmless no-op.
-    signals: SignalRegistry<AppState>,
+    signals: Signals<AppState>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
-        let mut signals = SignalRegistry::<AppState>::new();
+        let mut signals = Signals::<AppState>::new();
 
         // Observer A — recount done tasks.
         // Registered FIRST so observer B can read the updated value.
@@ -268,7 +268,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "Task Tracker — Dispatcher + SignalRegistry",
+        "Task Tracker — Dispatcher + Signals",
         options,
         Box::new(|cc| Ok(Box::new(MyApp::new(cc)))),
     )
