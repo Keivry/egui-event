@@ -4,6 +4,7 @@ use {
         events::{EventInstance, Events},
     },
     std::{
+        fmt,
         iter::{Chain, FusedIterator},
         marker::PhantomData,
         slice::Iter,
@@ -90,6 +91,14 @@ impl<'a, E: Event> EventCursor<'a, E> {
     }
 
     pub fn is_empty(&self) -> bool { self.unread == 0 }
+}
+
+impl<'a, E: Event> fmt::Debug for EventCursor<'a, E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EventCursor")
+            .field("unread", &self.unread)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a, E: Event> Iterator for EventCursor<'a, E> {

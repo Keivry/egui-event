@@ -1,4 +1,4 @@
-use crate::Event;
+use {crate::Event, std::fmt};
 
 /// A unique identifier for an observer registered with a [`Signal<E>`].
 ///
@@ -59,6 +59,14 @@ impl<E: Event> Default for Signal<E> {
     fn default() -> Self { Self::new() }
 }
 
+impl<E: Event> fmt::Debug for Signal<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Signal")
+            .field("observer_count", &self.observers.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<E: Event> Signal<E> {
     /// Creates a new signal with no observers.
     pub fn new() -> Self {
@@ -90,6 +98,9 @@ impl<E: Event> Signal<E> {
     /// Removes the observer with the given `id`.
     ///
     /// Returns `true` if the observer was found and removed, `false` otherwise.
+    /// Uses [`Vec::remove`] to preserve registration order — O(n) in the number
+    /// of registered observers. If removal order is unimportant and performance
+    /// is critical, consider refactoring to `swap_remove` (O(1)).
     pub fn remove(&mut self, id: ObserverId) -> bool {
         if let Some(pos) = self.observers.iter().position(|(oid, _)| *oid == id) {
             let _ = self.observers.remove(pos);
