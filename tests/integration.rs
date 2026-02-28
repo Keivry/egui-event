@@ -851,3 +851,121 @@ fn signal_registry_observer_id_globally_unique() {
     assert_ne!(id2, id3);
     assert_ne!(id1, id3);
 }
+
+// ── New regression/coverage tests ───────────────────────────────────────────
+
+#[test]
+fn dispatcher_cross_type_call_order_is_bucket_order() {
+    // Handlers for different event types fire in the order their event type's
+    // *first* handler was registered (bucket order), not the global interleaved
+    // registration sequence.
+    struct A;
+    impl Event for A {}
+    struct B;
+    impl Event for B {}
+
+    #[derive(Default)]
+    struct State {
+        log: Vec<&'static str>,
+    }
+
+    let mut dispatcher = Dispatcher::<State>::new();
+    let mut registry = EventRegistry::new();
+    let mut state = State::default();
+
+    // Register A first (bucket A created at slot 0), then B (bucket B at slot 1),
+    // then a second A handler (appended to existing bucket A).
+    let _ = dispatcher.on(|s: &mut State, _: &A| s.log.push("A1"));
+    let _ = dispatcher.on(|s: &mut State, _: &B| s.log.push("B1"));
+    let _ = dispatcher.on(|s: &mut State, _: &A| s.log.push("A2"));
+
+    registry.send(A);
+    registry.send(B);
+    dispatcher.dispatch(&mut state, &registry);
+
+    // Expected: bucket A fires (A1, A2), then bucket B fires (B1).
+    assert_eq!(state.log, vec!["A1", "A2", "B1"]);
+}
+
+#[test]
+fn events_clear_reader_cursor_preserved() {
+    // After clear(), a reader whose cursor is already past the cleared events
+    // should see no new events.
+    let mut events = Events::<Count>::new();
+    let mut reader = EventReader::<Count>::new();
+
+    events.send(Count(1));
+    events.send(Count(2));
+
+    // Advance the reader past both events.
+    let read: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+    assert_eq!(read, vec![1, 2]);
+
+    // Clear removes all events.
+    events.clear();
+
+    // Reader should see nothing after clear.
+    let after_clear: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+    assert!(
+        after_clear.is_empty(),
+        "reader should see nothing after clear()"
+    );
+}
+
+#[test]
+fn cursor_no_yield_does_not_advance_reader_position() {
+    // Dropping an EventCursor without iterating it must NOT advance the
+    // owning EventReader's cursor. The events must still be visible on the
+    // next read() call.
+    let mut events = Events::<Count>::new();
+    let mut reader = EventReader::<Count>::new();
+
+    events.send(Count(10));
+    events.send(Count(20));
+
+    // Create a cursor but don't iterate it — drop immediately.
+    {
+        let _cursor = reader.read(&events);
+        // drop here without calling next()
+    }
+
+    // Reader position must not have moved.
+    let values: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+    assert_eq!(
+        values,
+        vec![10, 20],
+        "events must still be visible after zero-yield cursor drop"
+    );
+}
+#[test]
+fn events_clear_unconsumed_reader_sees_nothing() {
+    // A reader that has NOT yet consumed any events when clear() is called
+    // must see nothing after the clear, even though its cursor is behind the
+    // cleared buffers.
+    let mut events = Events::<Count>::new();
+    let mut reader = EventReader::<Count>::new();
+
+    events.send(Count(1));
+    events.send(Count(2));
+
+    // Do NOT read — cursor stays at 0.
+
+    // Clear wipes both buffers.
+    events.clear();
+
+    // Reader must see nothing (cleared events are gone).
+    let after_clear: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+    assert!(
+        after_clear.is_empty(),
+        "reader behind cleared events should see nothing after clear()"
+    );
+
+    // New events sent after clear should be visible normally.
+    events.send(Count(99));
+    let post_clear: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+    assert_eq!(
+        post_clear,
+        vec![99],
+        "reader should see events sent after clear()"
+    );
+}
