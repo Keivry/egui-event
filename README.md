@@ -9,7 +9,7 @@ Decouple UI interactions from business logic with compile-time type safety — n
 | Crate | Description |
 |---|---|
 | `egui-event` | Core: `Events<T>`, `EventReader<T>`, `EventRegistry`, `Dispatcher<S>`, `Signal<E>`, `Signals<S>` |
-| `egui-event-macros` | `#[derive(Event)]` procedural macro |
+| `egui-event-macros` | `#[derive(Event)]` and `#[derive(EventSet)]` procedural macros |
 
 ## Core Concepts
 
@@ -55,6 +55,40 @@ enum UiAction {
     ButtonClicked(String),
     SliderMoved(f32),
 }
+```
+
+Or use `#[derive(EventSet)]` to expand each enum variant into its own dedicated
+event struct. This is useful when you have many logically-related events and
+want to avoid writing a separate struct for each one:
+
+```rust
+use egui_event_macros::EventSet;
+
+#[derive(EventSet)]
+pub enum AppAction {
+    Login { username: String },
+    Logout,
+    ButtonClicked(String),
+}
+
+// Generates:
+//   pub struct AppActionLogin { pub username: String }
+//   pub struct AppActionLogout;
+//   pub struct AppActionButtonClicked(pub String);
+//   impl Event for AppActionLogin {}
+//   impl Event for AppActionLogout {}
+//   impl Event for AppActionButtonClicked {}
+//   impl Event for AppAction {}          // enum itself stays an Event too
+//   impl From<AppActionLogin>        for AppAction { ... }
+//   impl From<AppActionLogout>       for AppAction { ... }
+//   impl From<AppActionButtonClicked> for AppAction { ... }
+
+// Use each variant as an independent event type:
+// registry.send(AppActionLogin { username: "alice".to_string() });
+// registry.send(AppActionLogout);
+//
+// Or convert to the enum and send that:
+// registry.send(AppActionLogin { username: "alice".to_string() }.into()); // → AppAction::Login
 ```
 
 ### `Events<E>` — double-buffered storage
@@ -337,7 +371,7 @@ registry.remove(logout_id);
 
 | Feature | Default | Description |
 |---|---|---|
-| `macros` | off | Re-exports `egui-event-macros` (`#[derive(Event)]`) |
+| `macros` | off | Re-exports `egui-event-macros` (`#[derive(Event)]`, `#[derive(EventSet)]`) |
 
 ```toml
 [dependencies]
@@ -357,6 +391,7 @@ Integration tests + unit tests cover:
 - `EventCursor` exact-size iteration
 - `EventRegistry` auto-registration, typed access, update cycles, clear
 - `#[derive(Event)]` for structs, enums, and generics
+- `#[derive(EventSet)]` per-variant struct generation, `From` conversions, and `Event` impls
 - `Dispatcher<S>` fn/method/closure handlers, multi-handler, cursor tracking, frame survival
 - `Signal<E>` observer registration, immediate dispatch, observer removal, ordering
 - `Signals<S>` multi-type immediate dispatch, state access, observer lifecycle
