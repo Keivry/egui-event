@@ -26,10 +26,10 @@ pub struct ObserverId(u64);
 ///
 /// let id = sig.observe(|e: &Clicked| println!("clicked: {}", e.0));
 ///
-/// sig.emit(Clicked("button".to_string())); // prints immediately
+/// sig.emit(&Clicked("button".to_string())); // prints immediately
 ///
 /// sig.remove(id); // deregister observer
-/// sig.emit(Clicked("button".to_string())); // nothing printed
+/// sig.emit(&Clicked("button".to_string())); // nothing printed
 /// ```
 ///
 /// # Comparison with `Events<E>`
@@ -95,9 +95,9 @@ impl<E: Event> Signal<E> {
     /// Emits an event, calling all registered observers in registration order.
     ///
     /// Observers are called synchronously before `emit` returns.
-    pub fn emit(&mut self, event: E) {
+    pub fn emit(&mut self, event: &E) {
         for (_, observer) in &mut self.observers {
-            observer(&event);
+            observer(event);
         }
     }
 
@@ -145,8 +145,8 @@ mod tests {
         let recv_clone = received.clone();
         sig.observe(move |e: &Value| recv_clone.lock().unwrap().push(e.0));
 
-        sig.emit(Value(1));
-        sig.emit(Value(2));
+        sig.emit(&Value(1));
+        sig.emit(&Value(2));
 
         assert_eq!(*received.lock().unwrap(), vec![1, 2]);
     }
@@ -162,7 +162,7 @@ mod tests {
         let log2 = log.clone();
         sig.observe(move |e: &Value| log2.lock().unwrap().push(format!("B:{}", e.0)));
 
-        sig.emit(Value(42));
+        sig.emit(&Value(42));
 
         assert_eq!(*log.lock().unwrap(), vec!["A:42", "B:42"]);
     }
@@ -175,13 +175,13 @@ mod tests {
         let c = count.clone();
         let id = sig.observe(move |_: &Value| *c.lock().unwrap() += 1);
 
-        sig.emit(Value(0)); // called
+        sig.emit(&Value(0)); // called
         assert_eq!(*count.lock().unwrap(), 1);
 
         let removed = sig.remove(id);
         assert!(removed);
 
-        sig.emit(Value(0)); // not called
+        sig.emit(&Value(0)); // not called
         assert_eq!(*count.lock().unwrap(), 1);
     }
 
@@ -223,8 +223,8 @@ mod tests {
         let acc_clone = acc.clone();
         sig.observe(move |e: &Value| *acc_clone.lock().unwrap() += e.0);
 
-        sig.emit(Value(3));
-        sig.emit(Value(7));
+        sig.emit(&Value(3));
+        sig.emit(&Value(7));
         let total = *acc.lock().unwrap();
         assert_eq!(total, 10);
     }

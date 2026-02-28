@@ -6,7 +6,7 @@ mod signal;
 
 pub use {
     dispatcher::Dispatcher,
-    events::{EventInstance, Events},
+    events::Events,
     reader::{EventCursor, EventReader},
     registry::EventRegistry,
     signal::{ObserverId, Signal},

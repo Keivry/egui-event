@@ -603,8 +603,8 @@ fn signal_emit_calls_observer() {
     let received: Arc<Mutex<Vec<i32>>> = Arc::new(Mutex::new(Vec::new()));
     let recv = received.clone();
     sig.observe(move |e: &Count| recv.lock().unwrap().push(e.0));
-    sig.emit(Count(1));
-    sig.emit(Count(2));
+    sig.emit(&Count(1));
+    sig.emit(&Count(2));
     assert_eq!(*received.lock().unwrap(), vec![1, 2]);
 }
 
@@ -615,10 +615,10 @@ fn signal_remove_observer() {
     let count: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
     let c = count.clone();
     let id = sig.observe(move |_: &Count| *c.lock().unwrap() += 1);
-    sig.emit(Count(0));
+    sig.emit(&Count(0));
     assert_eq!(*count.lock().unwrap(), 1);
     assert!(sig.remove(id));
-    sig.emit(Count(0));
+    sig.emit(&Count(0));
     assert_eq!(*count.lock().unwrap(), 1); // not called again
 }
 

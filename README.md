@@ -260,13 +260,13 @@ let mut sig: Signal<Clicked> = Signal::new();
 let id = sig.observe(|e: &Clicked| println!("clicked: {}", e.0));
 sig.observe(|e: &Clicked| println!("also clicked: {}", e.0));
 
-sig.emit(Clicked("button".to_string()));
+sig.emit(&Clicked("button".to_string()));
 // prints: "clicked: button"
 // prints: "also clicked: button"
 
 // Remove a specific observer
 sig.remove(id);
-sig.emit(Clicked("button".to_string()));
+sig.emit(&Clicked("button".to_string()));
 // prints only: "also clicked: button"
 ```
 

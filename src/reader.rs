@@ -3,7 +3,7 @@ use {
         events::{EventInstance, Events},
         Event,
     },
-    std::{iter::Chain, marker::PhantomData, slice::Iter},
+    std::{iter::{Chain, FusedIterator}, marker::PhantomData, slice::Iter},
 };
 
 /// Cursor-based reader. Tracks position so multiple readers can independently consume events.
@@ -90,3 +90,5 @@ impl<'a, E: Event> Iterator for EventCursor<'a, E> {
 impl<'a, E: Event> ExactSizeIterator for EventCursor<'a, E> {
     fn len(&self) -> usize { self.unread }
 }
+
+impl<'a, E: Event> FusedIterator for EventCursor<'a, E> {}

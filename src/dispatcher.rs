@@ -12,7 +12,7 @@ trait AnyHandler<S>: Send + Sync {
 struct TypedHandler<S, E: Event, F: FnMut(&mut S, &E)> {
     handler: F,
     reader: EventReader<E>,
-    _phantom: PhantomData<fn() -> S>,
+    _phantom: PhantomData<fn(&mut S)>,
 }
 
 impl<S, E: Event, F> AnyHandler<S> for TypedHandler<S, E, F>

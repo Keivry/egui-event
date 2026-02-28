@@ -2,7 +2,7 @@ use {crate::Event, std::any::Any};
 
 /// Wrapper storing the event and its monotonic index.
 #[derive(Debug)]
-pub struct EventInstance<E: Event> {
+pub(crate) struct EventInstance<E: Event> {
     pub event: E,
     pub(crate) event_count: usize,
 }
@@ -79,7 +79,9 @@ impl<E: Event> Events<E> {
 
     pub fn clear(&mut self) {
         self.events_a.events.clear();
+        self.events_a.start_event_count = self.event_count;
         self.events_b.events.clear();
+        self.events_b.start_event_count = self.event_count;
     }
 
     pub fn len(&self) -> usize { self.events_a.events.len() + self.events_b.events.len() }
