@@ -47,12 +47,12 @@ impl<E: Event> EventReader<E> {
     /// the returned [`EventCursor`]. Events you don't iterate remain unread and
     /// will be returned again on the next call to `read()`.
     pub fn read<'a>(&'a mut self, events: &'a Events<E>) -> EventCursor<'a, E> {
-        events.iter_since_tracked(self.last_event_count, &mut self.last_event_count)
+        events.iter_from_tracked(self.last_event_count, &mut self.last_event_count)
     }
 
     /// Returns `true` if there are no unread events.
     pub fn is_empty(&self, events: &Events<E>) -> bool {
-        events.iter_since(self.last_event_count).is_empty()
+        events.iter_from(self.last_event_count).is_empty()
     }
 }
 
@@ -88,8 +88,6 @@ impl<'a, E: Event> EventCursor<'a, E> {
             last_event_count: None,
         }
     }
-
-    pub fn len(&self) -> usize { self.unread }
 
     pub fn is_empty(&self) -> bool { self.unread == 0 }
 }

@@ -29,7 +29,7 @@ pub struct Events<E: Event> {
     events_a: EventSequence<E>,
     events_b: EventSequence<E>,
     event_count: usize, // monotonically increasing total
-    b_is_current: bool, // which buffer is "current" (receiving sends)
+    write_to_b: bool,   // true when buffer B is the current write target
 }
 
 impl<E: Event> Default for Events<E> {
@@ -42,7 +42,7 @@ impl<E: Event> Events<E> {
             events_a: EventSequence::default(),
             events_b: EventSequence::default(),
             event_count: 0,
-            b_is_current: false,
+            write_to_b: false,
         }
     }
 
@@ -52,7 +52,7 @@ impl<E: Event> Events<E> {
             event_count: self.event_count,
         };
 
-        let sequence = if self.b_is_current {
+        let sequence = if self.write_to_b {
             &mut self.events_b
         } else {
             &mut self.events_a
@@ -63,7 +63,7 @@ impl<E: Event> Events<E> {
     }
 
     pub fn update(&mut self) {
-        let old = if self.b_is_current {
+        let old = if self.write_to_b {
             &mut self.events_a
         } else {
             &mut self.events_b
@@ -74,7 +74,17 @@ impl<E: Event> Events<E> {
         old.start_event_count = self.event_count;
 
         // Swap
-        self.b_is_current = !self.b_is_current;
+        self.write_to_b = !self.write_to_b;
+
+        #[cfg(debug_assertions)]
+        {
+            let (stale, cur) = self.buffers();
+            debug_assert_eq!(
+                stale.start_event_count + stale.events.len(),
+                cur.start_event_count,
+                "event buffer start counts are not contiguous after update()"
+            );
+        }
     }
 
     pub fn clear(&mut self) {
@@ -105,28 +115,28 @@ impl<E: Event> Events<E> {
     }
 
     fn buffers(&self) -> (&EventSequence<E>, &EventSequence<E>) {
-        if self.b_is_current {
+        if self.write_to_b {
             (&self.events_a, &self.events_b)
         } else {
             (&self.events_b, &self.events_a)
         }
     }
 
-    pub fn iter_since(&self, last_event_count: usize) -> crate::reader::EventCursor<'_, E> {
-        self.iter_since_impl(last_event_count, None)
+    pub fn iter_from(&self, last_event_count: usize) -> crate::reader::EventCursor<'_, E> {
+        self.iter_from_impl(last_event_count, None)
     }
 
-    /// Like [`iter_since`], but writes the cursor back into `tracker` as events
+    /// Like [`iter_from`](Self::iter_from), but writes the cursor back into `tracker` as events
     /// are yielded. Used by [`EventReader::read`] for lazy cursor advancement.
-    pub(crate) fn iter_since_tracked<'a>(
+    pub(crate) fn iter_from_tracked<'a>(
         &'a self,
         last_event_count: usize,
         tracker: &'a mut usize,
     ) -> crate::reader::EventCursor<'a, E> {
-        self.iter_since_impl(last_event_count, Some(tracker))
+        self.iter_from_impl(last_event_count, Some(tracker))
     }
 
-    fn iter_since_impl<'a>(
+    fn iter_from_impl<'a>(
         &'a self,
         last_event_count: usize,
         tracker: Option<&'a mut usize>,
