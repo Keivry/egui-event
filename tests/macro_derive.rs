@@ -91,3 +91,105 @@ fn derived_event_works_with_events_storage() {
     let collected: Vec<&Action> = reader.read(&events).collect();
     assert_eq!(collected.len(), 3);
 }
+
+
+// ── EventSet derive ─────────────────────────────────────────────────────────
+
+use egui_event_macros::EventSet as DeriveEventSet;
+
+#[derive(DeriveEventSet)]
+pub enum AppAction {
+    Login { username: String, password: String },
+    Logout,
+    ButtonClicked(String),
+    SliderMoved(f32, f32),
+}
+
+#[derive(DeriveEventSet)]
+pub enum UiEvent {
+    WindowClosed,
+    Resize { width: u32, height: u32 },
+    KeyPressed(u32),
+}
+
+#[test]
+fn event_set_variant_structs_implement_event() {
+    fn assert_event<T: egui_event::Event>() {}
+    // Variant structs
+    assert_event::<AppActionLogin>();
+    assert_event::<AppActionLogout>();
+    assert_event::<AppActionButtonClicked>();
+    assert_event::<AppActionSliderMoved>();
+    // The enum itself also implements Event
+    assert_event::<AppAction>();
+}
+
+#[test]
+fn event_set_struct_naming_convention() {
+    fn assert_event<T: egui_event::Event>() {}
+    assert_event::<UiEventWindowClosed>();
+    assert_event::<UiEventResize>();
+    assert_event::<UiEventKeyPressed>();
+    assert_event::<UiEvent>();
+}
+
+#[test]
+fn event_set_from_conversions() {
+    // Unit variant
+    let ev: AppAction = AppActionLogout.into();
+    assert!(matches!(ev, AppAction::Logout));
+
+    // Named variant
+    let ev: AppAction = AppActionLogin {
+        username: "alice".to_string(),
+        password: "secret".to_string(),
+    }
+    .into();
+    assert!(matches!(ev, AppAction::Login { username, .. } if username == "alice"));
+
+    // Single-field tuple variant
+    let ev: AppAction = AppActionButtonClicked("btn".to_string()).into();
+    assert!(matches!(ev, AppAction::ButtonClicked(s) if s == "btn"));
+
+    // Multi-field tuple variant
+    let ev: AppAction = AppActionSliderMoved(0.5, 1.0).into();
+    assert!(matches!(ev, AppAction::SliderMoved(x, y) if x == 0.5 && y == 1.0));
+}
+
+#[test]
+fn event_set_works_with_events_storage() {
+    use egui_event::{EventReader, Events};
+
+    // Each variant struct works as a standalone event in Events<T>
+    let mut events = Events::<AppActionLogin>::new();
+    let mut reader = EventReader::<AppActionLogin>::new();
+
+    events.send(AppActionLogin {
+        username: "bob".to_string(),
+        password: "pass".to_string(),
+    });
+    let collected: Vec<&AppActionLogin> = reader.read(&events).collect();
+    assert_eq!(collected.len(), 1);
+    assert_eq!(collected[0].username, "bob");
+}
+
+#[test]
+fn event_set_unit_struct_send() {
+    use egui_event::{EventReader, Events};
+
+    let mut events = Events::<AppActionLogout>::new();
+    let mut reader = EventReader::<AppActionLogout>::new();
+
+    events.send(AppActionLogout);
+    let count = reader.read(&events).count();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn event_set_are_send_sync() {
+    fn assert_send_sync<T: Send + Sync + 'static>() {}
+    assert_send_sync::<AppActionLogin>();
+    assert_send_sync::<AppActionLogout>();
+    assert_send_sync::<AppActionButtonClicked>();
+    assert_send_sync::<AppActionSliderMoved>();
+}

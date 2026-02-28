@@ -19,4 +19,4 @@ pub trait Event: Send + Sync + 'static {}
 
 // Re-export derive macro when "macros" feature is enabled
 #[cfg(feature = "macros")]
-pub use egui_event_macros::Event;
+pub use egui_event_macros::{Event, EventSet};
