@@ -144,7 +144,7 @@ impl<S: 'static> SignalRegistry<S> {
         &mut self,
         f: impl FnMut(&mut S, &E) + Send + Sync + 'static,
     ) -> ObserverId {
-        let id = ObserverId(self.next_id);
+        let id = ObserverId::new(self.next_id);
         self.next_id += 1;
 
         self.slots

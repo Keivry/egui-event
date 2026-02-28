@@ -5,7 +5,11 @@ use crate::Event;
 /// Use the returned `ObserverId` from [`Signal::observe`] to selectively
 /// remove an observer with [`Signal::remove`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ObserverId(pub(crate) u64);
+pub struct ObserverId(u64);
+
+impl ObserverId {
+    pub(crate) fn new(id: u64) -> Self { Self(id) }
+}
 
 /// Immediate-dispatch event signal, inspired by Bevy's Observer pattern.
 ///
@@ -77,7 +81,7 @@ impl<E: Event> Signal<E> {
     /// let id = sig.observe(|_e: &MyEvent| { /* handle */ });
     /// ```
     pub fn observe(&mut self, f: impl FnMut(&E) + Send + Sync + 'static) -> ObserverId {
-        let id = ObserverId(self.next_id);
+        let id = ObserverId::new(self.next_id);
         self.next_id += 1;
         self.observers.push((id, Box::new(f)));
         id
@@ -98,6 +102,13 @@ impl<E: Event> Signal<E> {
     /// Emits an event, calling all registered observers in registration order.
     ///
     /// Observers are called synchronously before `emit` returns.
+    ///
+    /// # Reentrancy
+    ///
+    /// Calling [`emit`](Self::emit) from within an observer is **not** supported
+    /// and will cause a borrow conflict at compile time (since `Signal` is mutably
+    /// borrowed during dispatch). Design around this by deferring re-emissions to
+    /// a queue processed after `emit` returns.
     pub fn emit(&mut self, event: &E) {
         for (_, observer) in &mut self.observers {
             observer(event);
