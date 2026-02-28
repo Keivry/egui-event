@@ -969,3 +969,142 @@ fn events_clear_unconsumed_reader_sees_nothing() {
         "reader should see events sent after clear()"
     );
 }
+
+// ── New coverage tests (audit fixes) ───────────────────────────────────────
+
+#[test]
+fn dispatcher_without_update_sees_all_prior_events() {
+    // Documented edge case: if EventRegistry::update() has never been called
+    // when the handler first dispatches, frame_start_event_count is 0, so the
+    // reader starts at cursor 0 and sees ALL events ever sent — including those
+    // sent before the handler was registered.
+    let mut registry = EventRegistry::new();
+    let mut dispatcher = Dispatcher::<App>::new();
+    let mut app = App::default();
+
+    // Send events BEFORE registering the handler; update() is never called.
+    registry.send(Count(1));
+    registry.send(Count(2));
+
+    // Register handler after events are already buffered.
+    let _ = dispatcher.on(App::on_count);
+
+    // One more event after registration.
+    registry.send(Count(3));
+
+    dispatcher.dispatch(&mut app, &registry);
+
+    // Because update() was never called, frame_start_event_count == 0,
+    // so the handler sees every event from the very beginning.
+    assert_eq!(app.counts, vec![1, 2, 3]);
+}
+
+#[test]
+fn event_cursor_is_fused() {
+    // FusedIterator contract: after the cursor is exhausted, every subsequent
+    // call to next() must return None — it must never "restart" or panic.
+    let mut events = Events::<Count>::new();
+    let mut reader = EventReader::<Count>::new();
+
+    events.send(Count(42));
+
+    let mut cursor = reader.read(&events);
+    // Consume the only event.
+    assert_eq!(cursor.next().map(|c| c.0), Some(42));
+    // Now exhausted — must return None indefinitely.
+    assert!(cursor.next().is_none());
+    assert!(cursor.next().is_none());
+    assert!(cursor.next().is_none());
+}
+
+#[test]
+fn dispatcher_debug_format() {
+    let mut dispatcher = Dispatcher::<App>::new();
+    let _ = dispatcher.on(App::on_ping);
+    let _ = dispatcher.on(App::on_count);
+    let _ = dispatcher.on(App::on_count);
+    let dbg = format!("{:?}", dispatcher);
+    assert!(dbg.contains("Dispatcher"), "missing type name: {dbg}");
+    assert!(
+        dbg.contains("event_type_count: 2"),
+        "wrong event_type_count: {dbg}"
+    );
+    assert!(
+        dbg.contains("total_handlers: 3"),
+        "wrong total_handlers: {dbg}"
+    );
+}
+
+#[test]
+fn signals_debug_format() {
+    let mut reg = Signals::<AppState>::new();
+    let _ = reg.observe(|_s: &mut AppState, _e: &Increment| {});
+    let _ = reg.observe(|_s: &mut AppState, _e: &Reset| {});
+    let dbg = format!("{:?}", reg);
+    assert!(dbg.contains("Signals"), "missing type name: {dbg}");
+    assert!(
+        dbg.contains("event_type_count: 2"),
+        "wrong event_type_count: {dbg}"
+    );
+    assert!(
+        dbg.contains("total_observers: 2"),
+        "wrong total_observers: {dbg}"
+    );
+}
+
+#[test]
+fn signal_debug_format() {
+    let mut sig = Signal::<Count>::new();
+    let _ = sig.observe(|_: &Count| {});
+    let _ = sig.observe(|_: &Count| {});
+    let dbg = format!("{:?}", sig);
+    assert!(dbg.contains("Signal"), "missing type name: {dbg}");
+    assert!(
+        dbg.contains("observer_count: 2"),
+        "wrong observer_count: {dbg}"
+    );
+}
+
+#[test]
+fn signals_clear_removes_slot_from_debug_count() {
+    // After clear::<E>(), the slot is removed entirely from the HashMap, so
+    // Debug output should reflect the correct event_type_count.
+    let mut reg = Signals::<AppState>::new();
+    let _ = reg.observe(|_s: &mut AppState, _e: &Increment| {});
+    let _ = reg.observe(|_s: &mut AppState, _e: &Reset| {});
+
+    reg.clear::<Increment>();
+
+    assert_eq!(reg.observer_count::<Increment>(), 0);
+    assert!(!reg.has_observers::<Increment>());
+
+    let dbg = format!("{:?}", reg);
+    // Only Reset's slot remains.
+    assert!(
+        dbg.contains("event_type_count: 1"),
+        "should be 1 after clear: {dbg}"
+    );
+    assert!(
+        dbg.contains("total_observers: 1"),
+        "should be 1 after clear: {dbg}"
+    );
+}
+
+#[test]
+fn signals_clear_all_resets_debug_counts() {
+    let mut reg = Signals::<AppState>::new();
+    let _ = reg.observe(|_s: &mut AppState, _e: &Increment| {});
+    let _ = reg.observe(|_s: &mut AppState, _e: &Reset| {});
+
+    reg.clear_all();
+
+    let dbg = format!("{:?}", reg);
+    assert!(
+        dbg.contains("event_type_count: 0"),
+        "should be 0 after clear_all: {dbg}"
+    );
+    assert!(
+        dbg.contains("total_observers: 0"),
+        "should be 0 after clear_all: {dbg}"
+    );
+}

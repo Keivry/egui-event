@@ -92,7 +92,6 @@ fn derived_event_works_with_events_storage() {
     assert_eq!(collected.len(), 3);
 }
 
-
 // ── EventSet derive ─────────────────────────────────────────────────────────
 
 use egui_event_macros::EventSet as DeriveEventSet;
