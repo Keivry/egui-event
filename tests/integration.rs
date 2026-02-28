@@ -1,5 +1,4 @@
-use egui_event::{Event, EventReader, EventRegistry, Events, Signal};
-use egui_event::Dispatcher;
+use egui_event::{Dispatcher, Event, EventReader, EventRegistry, Events, Signal, SignalRegistry};
 
 // Test event types
 struct Ping;
@@ -388,26 +387,20 @@ struct App {
 }
 
 impl App {
-    fn on_ping(&mut self, _event: &Ping) {
-        self.pings += 1;
-    }
+    fn on_ping(&mut self, _event: &Ping) { self.pings += 1; }
 
-    fn on_count(&mut self, event: &Count) {
-        self.counts.push(event.0);
-    }
+    fn on_count(&mut self, event: &Count) { self.counts.push(event.0); }
 }
 
 #[test]
 fn dispatcher_fn_handler() {
-    fn handle_ping(app: &mut App, _event: &Ping) {
-        app.pings += 1;
-    }
+    fn handle_ping(app: &mut App, _event: &Ping) { app.pings += 1; }
 
     let mut registry = EventRegistry::new();
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    dispatcher.on(handle_ping);
+    let _ = dispatcher.on(handle_ping);
     registry.send(Ping);
     dispatcher.dispatch(&mut app, &registry);
 
@@ -420,7 +413,7 @@ fn dispatcher_method_handler() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    dispatcher.on(App::on_ping);
+    let _ = dispatcher.on(App::on_ping);
     registry.send(Ping);
     dispatcher.dispatch(&mut app, &registry);
 
@@ -433,7 +426,7 @@ fn dispatcher_closure_handler() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    dispatcher.on(|app: &mut App, event: &Count| {
+    let _ = dispatcher.on(|app: &mut App, event: &Count| {
         app.counts.push(event.0);
     });
 
@@ -451,8 +444,8 @@ fn dispatcher_multiple_handlers_same_event() {
     let mut app = App::default();
 
     // Two handlers for the same event type
-    dispatcher.on(App::on_count);
-    dispatcher.on(|app: &mut App, event: &Count| {
+    let _ = dispatcher.on(App::on_count);
+    let _ = dispatcher.on(|app: &mut App, event: &Count| {
         app.pings += event.0 as usize; // reuse pings field for testing
     });
 
@@ -469,15 +462,17 @@ fn dispatcher_multiple_event_types() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    dispatcher.on(App::on_ping);
-    dispatcher.on(App::on_count);
-    dispatcher.on(|app: &mut App, event: &Message| {
+    let _ = dispatcher.on(App::on_ping);
+    let _ = dispatcher.on(App::on_count);
+    let _ = dispatcher.on(|app: &mut App, event: &Message| {
         app.messages.push(event.text.clone());
     });
 
     registry.send(Ping);
     registry.send(Count(7));
-    registry.send(Message { text: "hello".to_string() });
+    registry.send(Message {
+        text: "hello".to_string(),
+    });
 
     dispatcher.dispatch(&mut app, &registry);
 
@@ -492,7 +487,7 @@ fn dispatcher_tracks_cursor_position() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    dispatcher.on(App::on_count);
+    let _ = dispatcher.on(App::on_count);
 
     // First dispatch
     registry.send(Count(1));
@@ -511,7 +506,7 @@ fn dispatcher_no_events_no_call() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    dispatcher.on(App::on_ping);
+    let _ = dispatcher.on(App::on_ping);
     registry.register_event::<Ping>();
 
     // Dispatch with no events sent
@@ -526,7 +521,7 @@ fn dispatcher_unregistered_event_type_is_noop() {
     let mut app = App::default();
 
     // Handler registered, but event type never sent/registered in registry
-    dispatcher.on(App::on_ping);
+    let _ = dispatcher.on(App::on_ping);
     dispatcher.dispatch(&mut app, &registry);
     assert_eq!(app.pings, 0);
 }
@@ -538,11 +533,11 @@ fn dispatcher_has_handler_and_count() {
     assert!(!dispatcher.has_handler::<Ping>());
     assert_eq!(dispatcher.handler_count::<Ping>(), 0);
 
-    dispatcher.on(App::on_ping);
+    let _ = dispatcher.on(App::on_ping);
     assert!(dispatcher.has_handler::<Ping>());
     assert_eq!(dispatcher.handler_count::<Ping>(), 1);
 
-    dispatcher.on(|_app: &mut App, _e: &Ping| {});
+    let _ = dispatcher.on(|_app: &mut App, _e: &Ping| {});
     assert_eq!(dispatcher.handler_count::<Ping>(), 2);
     assert!(!dispatcher.has_handler::<Count>());
 }
@@ -550,8 +545,8 @@ fn dispatcher_has_handler_and_count() {
 #[test]
 fn dispatcher_clear_removes_all_handlers() {
     let mut dispatcher = Dispatcher::<App>::new();
-    dispatcher.on(App::on_ping);
-    dispatcher.on(App::on_count);
+    let _ = dispatcher.on(App::on_ping);
+    let _ = dispatcher.on(App::on_count);
 
     dispatcher.clear();
     assert!(!dispatcher.has_handler::<Ping>());
@@ -570,7 +565,7 @@ fn dispatcher_survives_update_cycle() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    dispatcher.on(App::on_count);
+    let _ = dispatcher.on(App::on_count);
 
     // Frame 1: send and dispatch
     registry.send(Count(1));
@@ -592,7 +587,6 @@ fn dispatcher_survives_update_cycle() {
     dispatcher.dispatch(&mut app, &registry);
     assert_eq!(app.counts, vec![1, 2]); // unchanged
 }
-
 
 // ── Signal<E> ───────────────────────────────────────────────────────────────
 
@@ -643,4 +637,217 @@ fn reader_partial_consume_re_reads_unconsumed() {
     // Re-reading should only yield the unconsumed events.
     let remaining: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
     assert_eq!(remaining, vec![20, 30]);
+}
+
+// ── Dispatcher<S> new tests ────────────────────────────────────────────────
+
+#[test]
+fn dispatcher_late_registration_skips_prior_frame_events() {
+    // A handler registered AFTER events were already sent in a previous frame
+    // should NOT see those stale events.
+    let mut registry = EventRegistry::new();
+    let mut dispatcher = Dispatcher::<App>::new();
+    let mut app = App::default();
+
+    // Frame 1: send events BEFORE registering the handler.
+    registry.send(Count(100));
+    registry.send(Count(200));
+
+    // End of frame 1 — events move to the old buffer.
+    registry.update();
+
+    // Frame 2: register handler AFTER the frame boundary.
+    // These prior-frame events must NOT be delivered to the late handler.
+    let _ = dispatcher.on(App::on_count);
+
+    // Send a fresh event in the current frame.
+    registry.send(Count(3));
+
+    dispatcher.dispatch(&mut app, &registry);
+
+    // Only the current-frame event (Count(3)) should have been delivered.
+    assert_eq!(app.counts, vec![3]);
+}
+
+#[test]
+fn dispatcher_remove_handler() {
+    // HandlerId + remove_handler() correctness.
+    let mut registry = EventRegistry::new();
+    let mut dispatcher = Dispatcher::<App>::new();
+    let mut app = App::default();
+
+    let id = dispatcher.on(App::on_ping);
+    assert!(dispatcher.has_handler::<Ping>());
+    assert_eq!(dispatcher.handler_count::<Ping>(), 1);
+
+    registry.send(Ping);
+    dispatcher.dispatch(&mut app, &registry);
+    assert_eq!(app.pings, 1);
+
+    // Remove the handler.
+    let removed = dispatcher.remove_handler(id);
+    assert!(removed);
+    assert!(!dispatcher.has_handler::<Ping>());
+
+    // Removing again should return false.
+    assert!(!dispatcher.remove_handler(id));
+
+    // No further pings should be dispatched.
+    registry.update();
+    registry.send(Ping);
+    dispatcher.dispatch(&mut app, &registry);
+    assert_eq!(app.pings, 1); // unchanged
+}
+
+// ── SignalRegistry<S> ───────────────────────────────────────────────────────
+
+#[derive(Default)]
+struct AppState {
+    value: i32,
+    logged_in: bool,
+}
+
+struct Increment(i32);
+impl Event for Increment {}
+
+struct Reset;
+impl Event for Reset {}
+
+#[test]
+fn signal_registry_new_is_empty() {
+    let reg = SignalRegistry::<AppState>::new();
+    assert!(!reg.has_observers::<Increment>());
+    assert_eq!(reg.observer_count::<Increment>(), 0);
+}
+
+#[test]
+fn signal_registry_observe_and_emit() {
+    let mut reg = SignalRegistry::<AppState>::new();
+    let mut state = AppState::default();
+    let _ = reg.observe(|s: &mut AppState, e: &Increment| {
+        s.value += e.0;
+    });
+    reg.emit(&mut state, &Increment(5));
+    assert_eq!(state.value, 5);
+    reg.emit(&mut state, &Increment(3));
+    assert_eq!(state.value, 8);
+}
+
+#[test]
+fn signal_registry_emit_multiple_observers_in_order() {
+    let mut reg = SignalRegistry::<Vec<i32>>::new();
+    let mut log: Vec<i32> = Vec::new();
+    let _ = reg.observe(|v: &mut Vec<i32>, _e: &Ping| v.push(1));
+    let _ = reg.observe(|v: &mut Vec<i32>, _e: &Ping| v.push(2));
+    let _ = reg.observe(|v: &mut Vec<i32>, _e: &Ping| v.push(3));
+    reg.emit(&mut log, &Ping);
+    assert_eq!(log, vec![1, 2, 3]);
+}
+
+#[test]
+fn signal_registry_emit_unregistered_type_is_noop() {
+    let mut reg = SignalRegistry::<AppState>::new();
+    let mut state = AppState::default();
+    // emit with no observers — must not panic
+    reg.emit(&mut state, &Increment(99));
+    assert_eq!(state.value, 0);
+}
+
+#[test]
+fn signal_registry_multiple_event_types_independent() {
+    let mut reg = SignalRegistry::<AppState>::new();
+    let mut state = AppState::default();
+    let _ = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0);
+    let _ = reg.observe(|s: &mut AppState, _e: &Reset| {
+        s.value = 0;
+        s.logged_in = false;
+    });
+    reg.emit(&mut state, &Increment(10));
+    assert_eq!(state.value, 10);
+    reg.emit(&mut state, &Reset);
+    assert_eq!(state.value, 0);
+    // Increment observer untouched
+    reg.emit(&mut state, &Increment(7));
+    assert_eq!(state.value, 7);
+}
+
+#[test]
+fn signal_registry_remove_observer() {
+    let mut reg = SignalRegistry::<AppState>::new();
+    let mut state = AppState::default();
+    let id_a = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0);
+    let _id_b = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0 * 2);
+    reg.emit(&mut state, &Increment(1));
+    assert_eq!(state.value, 3); // 1 + 2
+    // remove first observer
+    assert!(reg.remove(id_a));
+    reg.emit(&mut state, &Increment(1));
+    assert_eq!(state.value, 5); // 3 + 2 (only _id_b fires)
+}
+
+#[test]
+fn signal_registry_remove_returns_false_unknown_id() {
+    let mut reg = SignalRegistry::<AppState>::new();
+    // Manufacture an ObserverId that was never issued by this registry.
+    // We register one observer to get a real id, then remove it, then try again.
+    let id = reg.observe(|_s: &mut AppState, _e: &Increment| {});
+    assert!(reg.remove(id));
+    assert!(!reg.remove(id)); // already gone
+}
+
+#[test]
+fn signal_registry_observer_count_and_has_observers() {
+    let mut reg = SignalRegistry::<AppState>::new();
+    assert_eq!(reg.observer_count::<Increment>(), 0);
+    assert!(!reg.has_observers::<Increment>());
+    let _ = reg.observe(|_s: &mut AppState, _e: &Increment| {});
+    assert_eq!(reg.observer_count::<Increment>(), 1);
+    assert!(reg.has_observers::<Increment>());
+    let _ = reg.observe(|_s: &mut AppState, _e: &Increment| {});
+    assert_eq!(reg.observer_count::<Increment>(), 2);
+}
+
+#[test]
+fn signal_registry_clear_type() {
+    let mut reg = SignalRegistry::<AppState>::new();
+    let mut state = AppState::default();
+    let _ = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0);
+    let _ = reg.observe(|s: &mut AppState, _e: &Reset| s.value = -1);
+    reg.clear::<Increment>();
+    assert_eq!(reg.observer_count::<Increment>(), 0);
+    // Reset observer must still work
+    reg.emit(&mut state, &Reset);
+    assert_eq!(state.value, -1);
+    // Increment emit is a no-op now
+    reg.emit(&mut state, &Increment(100));
+    assert_eq!(state.value, -1);
+}
+
+#[test]
+fn signal_registry_clear_all() {
+    let mut reg = SignalRegistry::<AppState>::new();
+    let mut state = AppState::default();
+    let _ = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0);
+    let _ = reg.observe(|s: &mut AppState, _e: &Reset| s.value = -1);
+    reg.clear_all();
+    reg.emit(&mut state, &Increment(5));
+    reg.emit(&mut state, &Reset);
+    assert_eq!(state.value, 0); // nothing fired
+}
+
+#[test]
+fn signal_registry_default() {
+    let reg = SignalRegistry::<AppState>::default();
+    assert_eq!(reg.observer_count::<Increment>(), 0);
+}
+
+#[test]
+fn signal_registry_observer_id_globally_unique() {
+    let mut reg = SignalRegistry::<AppState>::new();
+    let id1 = reg.observe(|_s: &mut AppState, _e: &Increment| {});
+    let id2 = reg.observe(|_s: &mut AppState, _e: &Reset| {});
+    let id3 = reg.observe(|_s: &mut AppState, _e: &Increment| {});
+    assert_ne!(id1, id2);
+    assert_ne!(id2, id3);
+    assert_ne!(id1, id3);
 }

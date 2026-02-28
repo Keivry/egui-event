@@ -89,10 +89,10 @@ impl MyApp {
         let mut dispatcher = Dispatcher::new();
 
         // Register handlers — Type::method form
-        dispatcher.on(AppState::on_increment);
-        dispatcher.on(AppState::on_decrement);
-        dispatcher.on(AppState::on_reset);
-        dispatcher.on(AppState::on_set_step);
+        let _ = dispatcher.on(AppState::on_increment);
+        let _ = dispatcher.on(AppState::on_decrement);
+        let _ = dispatcher.on(AppState::on_reset);
+        let _ = dispatcher.on(AppState::on_set_step);
 
         let registry = EventRegistry::new();
 

@@ -1,7 +1,7 @@
 use {
     proc_macro::TokenStream,
     quote::quote,
-    syn::{parse_macro_input, Data, DeriveInput, GenericParam},
+    syn::{Data, DeriveInput, GenericParam, parse_macro_input},
 };
 
 /// Derive the `egui_event::Event` marker trait for a struct or enum.

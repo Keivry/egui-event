@@ -5,7 +5,7 @@ use crate::Event;
 /// Use the returned `ObserverId` from [`Signal::observe`] to selectively
 /// remove an observer with [`Signal::remove`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ObserverId(u64);
+pub struct ObserverId(pub(crate) u64);
 
 /// Immediate-dispatch event signal, inspired by Bevy's Observer pattern.
 ///
@@ -42,9 +42,12 @@ pub struct ObserverId(u64);
 /// | Multiple consumers | Independent cursors | All observers called |
 /// | Observer removal | N/A | Per-observer via `ObserverId` |
 /// | Use case | Frame-based game/UI loops | Reactive callbacks |
+// Type alias for a single observer entry, eliminating the need for
+// `#[allow(clippy::type_complexity)]`.
+type ObserverEntry<E> = (ObserverId, Box<dyn FnMut(&E) + Send + Sync>);
+
 pub struct Signal<E: Event> {
-    #[allow(clippy::type_complexity)]
-    observers: Vec<(ObserverId, Box<dyn FnMut(&E) + Send + Sync>)>,
+    observers: Vec<ObserverEntry<E>>,
     next_id: u64,
 }
 
@@ -85,7 +88,7 @@ impl<E: Event> Signal<E> {
     /// Returns `true` if the observer was found and removed, `false` otherwise.
     pub fn remove(&mut self, id: ObserverId) -> bool {
         if let Some(pos) = self.observers.iter().position(|(oid, _)| *oid == id) {
-            drop(self.observers.remove(pos));
+            let _ = self.observers.remove(pos);
             true
         } else {
             false

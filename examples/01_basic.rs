@@ -31,8 +31,10 @@ fn main() {
 
     // Frame 2: events from frame 1 are still visible (double-buffered)
     // But our reader already consumed them, so nothing new here.
-    let cursor = reader.read(&events);
-    println!("Unread events in frame 2: {}", cursor.len());
+    {
+        let cursor = reader.read(&events);
+        println!("Unread events in frame 2: {}", cursor.len());
+    } // block required to release the mutable borrow on `reader` before the next `reader.read(...)` call
 
     // Send a new event
     events.send(Message {

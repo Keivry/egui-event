@@ -1,15 +1,19 @@
 use {
     crate::{
-        events::{EventInstance, Events},
         Event,
+        events::{EventInstance, Events},
     },
-    std::{iter::{Chain, FusedIterator}, marker::PhantomData, slice::Iter},
+    std::{
+        iter::{Chain, FusedIterator},
+        marker::PhantomData,
+        slice::Iter,
+    },
 };
 
 /// Cursor-based reader. Tracks position so multiple readers can independently consume events.
 #[derive(Debug)]
 pub struct EventReader<E: Event> {
-    last_event_count: usize,
+    pub(crate) last_event_count: usize,
     _marker: PhantomData<E>,
 }
 
@@ -21,6 +25,18 @@ impl<E: Event> EventReader<E> {
     pub fn new() -> Self {
         Self {
             last_event_count: 0,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Creates a reader whose cursor starts at `last_event_count`.
+    ///
+    /// Used internally by [`Dispatcher`](crate::Dispatcher) to initialize a
+    /// newly-registered handler at the start of the current frame, skipping
+    /// any stale events from earlier frames.
+    pub(crate) fn with_start(last_event_count: usize) -> Self {
+        Self {
+            last_event_count,
             _marker: PhantomData,
         }
     }
@@ -44,12 +60,19 @@ impl<E: Event> EventReader<E> {
 ///
 /// Advances the owning [`EventReader`]'s cursor lazily — only events actually
 /// yielded by `next()` are marked as consumed.
+///
+/// The cursor update is written back to the reader **once, on drop**, rather
+/// than on every iteration. This allows the compiler to vectorize tight event
+/// loops and avoids repeated writes through the tracker pointer.
 pub struct EventCursor<'a, E: Event> {
     iter: Chain<Iter<'a, EventInstance<E>>, Iter<'a, EventInstance<E>>>,
     unread: usize,
     /// Optional back-pointer into the owning reader's `last_event_count`.
     /// `None` for non-tracking iterators (e.g. from `Events::iter_since`).
     tracker: Option<&'a mut usize>,
+    /// The `event_count` of the most recently yielded event instance.
+    /// `None` if no events have been yielded yet (tracker left untouched on drop).
+    last_event_count: Option<usize>,
 }
 
 impl<'a, E: Event> EventCursor<'a, E> {
@@ -58,7 +81,12 @@ impl<'a, E: Event> EventCursor<'a, E> {
         unread: usize,
         tracker: Option<&'a mut usize>,
     ) -> Self {
-        Self { iter, unread, tracker }
+        Self {
+            iter,
+            unread,
+            tracker,
+            last_event_count: None,
+        }
     }
 
     pub fn len(&self) -> usize { self.unread }
@@ -73,10 +101,10 @@ impl<'a, E: Event> Iterator for EventCursor<'a, E> {
         if self.unread > 0 {
             self.unread -= 1;
             self.iter.next().map(|instance| {
-                // Advance the reader's cursor past this event (lazy).
-                if let Some(t) = &mut self.tracker {
-                    **t = instance.event_count + 1;
-                }
+                // Record the last seen event count; the tracker is written once
+                // in Drop rather than on every call to avoid aliased pointer
+                // writes that prevent auto-vectorization.
+                self.last_event_count = Some(instance.event_count);
                 &instance.event
             })
         } else {
@@ -92,3 +120,16 @@ impl<'a, E: Event> ExactSizeIterator for EventCursor<'a, E> {
 }
 
 impl<'a, E: Event> FusedIterator for EventCursor<'a, E> {}
+
+/// Write the cursor position back to the owning reader exactly once on drop.
+///
+/// If no events were yielded (e.g. the cursor was never iterated, or was
+/// created on an empty event set), the tracker is left unchanged so that the
+/// reader's position is preserved for the next `read()` call.
+impl<'a, E: Event> Drop for EventCursor<'a, E> {
+    fn drop(&mut self) {
+        if let (Some(t), Some(count)) = (&mut self.tracker, self.last_event_count) {
+            **t = count + 1;
+        }
+    }
+}

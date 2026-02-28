@@ -3,21 +3,33 @@ use {
         Event,
         events::{AnyEvents, Events},
     },
-    std::{any::{TypeId, type_name}, collections::HashMap},
+    ahash::AHashMap,
+    std::{
+        any::{TypeId, type_name},
+        fmt,
+    },
 };
 
 pub struct EventRegistry {
-    storages: HashMap<TypeId, Box<dyn AnyEvents>>,
+    storages: AHashMap<TypeId, Box<dyn AnyEvents>>,
 }
 
 impl Default for EventRegistry {
     fn default() -> Self { Self::new() }
 }
 
+impl fmt::Debug for EventRegistry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EventRegistry")
+            .field("registered_types", &self.storages.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl EventRegistry {
     pub fn new() -> Self {
         Self {
-            storages: HashMap::new(),
+            storages: AHashMap::new(),
         }
     }
 
@@ -27,20 +39,28 @@ impl EventRegistry {
             .or_insert_with(|| Box::new(Events::<E>::new()));
     }
 
+    /// Sends an event, auto-registering the type on first use.
+    ///
+    /// Uses a single [`Entry`](std::collections::hash_map::Entry) lookup
+    /// instead of two separate map accesses.
     pub fn send<E: Event>(&mut self, event: E) {
-        self.register_event::<E>();
-
-        if let Some(storage) = self.get_storage_mut::<E>() {
-            storage.send(event);
-        }
+        self.storages
+            .entry(TypeId::of::<E>())
+            .or_insert_with(|| Box::new(Events::<E>::new()))
+            .as_any_mut()
+            .downcast_mut::<Events<E>>()
+            .expect("impossible: TypeId mismatch in EventRegistry")
+            .send(event);
     }
 
     pub fn events<E: Event>(&self) -> &Events<E> {
-        self.try_events().unwrap_or_else(|| panic!("Event type '{}' not registered", type_name::<E>()))
+        self.try_events()
+            .unwrap_or_else(|| panic!("Event type '{}' not registered", type_name::<E>()))
     }
 
     pub fn events_mut<E: Event>(&mut self) -> &mut Events<E> {
-        self.try_events_mut().unwrap_or_else(|| panic!("Event type '{}' not registered", type_name::<E>()))
+        self.try_events_mut()
+            .unwrap_or_else(|| panic!("Event type '{}' not registered", type_name::<E>()))
     }
 
     pub fn try_events<E: Event>(&self) -> Option<&Events<E>> { self.get_storage::<E>() }

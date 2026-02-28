@@ -8,7 +8,7 @@ Decouple UI interactions from business logic with compile-time type safety — n
 
 | Crate | Description |
 |---|---|
-| `egui-event` | Core: `Events<T>`, `EventReader<T>`, `EventRegistry`, `Dispatcher<S>`, `Signal<E>` |
+| `egui-event` | Core: `Events<T>`, `EventReader<T>`, `EventRegistry`, `Dispatcher<S>`, `Signal<E>`, `SignalRegistry<S>` |
 | `egui-event-macros` | `#[derive(Event)]` procedural macro |
 
 ## Core Concepts
@@ -21,6 +21,9 @@ UI (send) ──► EventRegistry ──► Events<Login> ──► EventReader<
 Signal<E> ──► emit(event) ──► observer A (immediate)
                           ├── observer B (immediate)
                           └── observer C (immediate)
+
+SignalRegistry<S> ──► emit<Login>(state, ev) ──► observer A(state, ev)
+                  └── emit<Logout>(state, ev) ──► observer B(state, ev)
 ```
 
 ### `Event` trait
@@ -223,9 +226,11 @@ let mut registry = EventRegistry::new();
 let mut dispatcher = Dispatcher::<App>::new();
 let mut app = App::default();
 
-dispatcher.on(App::on_login);    // Type::method
-dispatcher.on(on_logout);         // free fn
-dispatcher.on(|app: &mut App, e: &Login| {  // closure
+// `on()` returns HandlerId — capture it if you need to remove the handler later;
+// use `let _ = dispatcher.on(...)` to explicitly discard it when removal isn't needed.
+let login_id = dispatcher.on(App::on_login);    // Type::method
+let _         = dispatcher.on(on_logout);         // free fn
+let _         = dispatcher.on(|app: &mut App, e: &Login| {  // closure
     println!("Logged in: {}", e.username);
 });
 
@@ -279,6 +284,55 @@ sig.emit(&Clicked("button".to_string()));
 | Observer removal | N/A | Per-observer via `ObserverId` |
 | Use case | Frame-based game/UI loops | Reactive callbacks |
 
+### `SignalRegistry<S>` — multi-type immediate observer hub
+
+`SignalRegistry<S>` manages observers for **multiple event types** in one registry, each observer
+receiving shared mutable state `S`. Observers fire **synchronously at the point of `emit()`**
+in registration order — no buffering, no frame lifecycle.
+
+Use it when you want `Signal<E>`-style immediacy across many event types without a separate
+`Signal<E>` field for each one.
+
+```rust
+use egui_event::{Event, SignalRegistry};
+
+struct Login { username: String }
+impl Event for Login {}
+
+struct Logout;
+impl Event for Logout {}
+
+#[derive(Default)]
+struct App { user: Option<String> }
+
+let mut registry = SignalRegistry::<App>::new();
+let mut app = App::default();
+
+let _ = registry.observe(|app: &mut App, e: &Login| {
+    app.user = Some(e.username.clone());
+});
+let logout_id = registry.observe(|app: &mut App, _e: &Logout| {
+    app.user = None;
+});
+
+registry.emit(&mut app, &Login { username: "alice".to_string() });
+assert_eq!(app.user.as_deref(), Some("alice"));
+
+registry.emit(&mut app, &Logout);
+assert!(app.user.is_none());
+
+// Remove a specific observer by id
+registry.remove(logout_id);
+```
+
+| | `Signal<E>` | `Dispatcher<S>` | `SignalRegistry<S>` |
+|---|---|---|---|
+| Observer signature | `FnMut(&E)` | `FnMut(&mut S, &E)` | `FnMut(&mut S, &E)` |
+| Dispatch | Immediate | Deferred (buffered) | Immediate |
+| Multiple event types | One per instance | One instance | One instance |
+| State access | ✗ | ✓ | ✓ |
+| Observer removal | Per-observer `ObserverId` | Per-handler `HandlerId` | Per-observer `ObserverId` |
+
 ## Feature Flags
 
 | Feature | Default | Description |
@@ -287,7 +341,7 @@ sig.emit(&Clicked("button".to_string()));
 
 ```toml
 [dependencies]
-egui-event = { version = "0.3", features = ["macros"] }
+egui-event = { version = "0.4", features = ["macros"] }
 ```
 
 ## Testing
@@ -305,6 +359,7 @@ Integration tests + unit tests cover:
 - `#[derive(Event)]` for structs, enums, and generics
 - `Dispatcher<S>` fn/method/closure handlers, multi-handler, cursor tracking, frame survival
 - `Signal<E>` observer registration, immediate dispatch, observer removal, ordering
+- `SignalRegistry<S>` multi-type immediate dispatch, state access, observer lifecycle
 
 ## Design trade-offs
 
@@ -318,12 +373,32 @@ Integration tests + unit tests cover:
 | Marker trait `Event` (no methods) | Maximum flexibility; any `Send + Sync + 'static` type qualifies |
 | `EventReader` cursor (not subscription) | Multiple readers per event type; no callback registration overhead |
 | `Dispatcher<S>` with `FnMut(&mut S, &E)` | Handler routing separated from storage; `&mut S` + `&EventRegistry` avoids borrow conflict |
-| `Dispatcher` uses `Vec` (not `HashMap`) | Deterministic dispatch order matching registration sequence |
-| `Signal<E>` immediate dispatch | Complements buffered `Events<E>` for reactive/callback patterns |
+| `Dispatcher<S>` uses `Vec` for handler storage | Deterministic cross-type dispatch order; handlers for all event types called in registration order |
+| `Signal<E>` / `SignalRegistry<S>` immediate dispatch | Complements buffered `Events<E>` for reactive/callback patterns; `SignalRegistry<S>` adds multi-type + state access |
 
 ## Migration from v0.2
 
 The v0.3 release is a complete rewrite. The old `Dispatcher → Pipeline → Process` architecture has been replaced.
+
+## Migration from v0.3 to v0.4
+
+Cross-type dispatch order is now **deterministic** — `Dispatcher` stores event-type buckets in a
+`Vec`, so handlers for different event types fire in the order their first handler was registered.
+If your code previously worked around non-deterministic ordering, that workaround can now be removed.
+
+`Dispatcher::on()` now returns a `HandlerId` (`#[must_use]`). Update call sites that previously discarded the return value:
+
+```rust
+// before
+dispatcher.on(App::on_login);
+
+// after (discard explicitly)
+let _ = dispatcher.on(App::on_login);
+
+// or capture when you need to remove the handler later
+let id = dispatcher.on(App::on_login);
+dispatcher.remove_handler(id);
+```
 
 | v0.2 | v0.3 |
 |---|---|
