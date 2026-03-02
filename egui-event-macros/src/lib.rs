@@ -16,7 +16,7 @@ use {
 ///
 /// # Examples
 ///
-/// ```rust,ignore
+/// ```rust,no_run
 /// use egui_event_macros::Event;
 ///
 /// #[derive(Event)]
@@ -85,8 +85,9 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
 /// Derive per-variant event types from an enum.
 ///
 /// For each enum variant, a dedicated struct is generated whose name is the
-/// concatenation of the enum name and the variant name (`{Enum}{Variant}`),
-/// and `egui_event::Event` is implemented for it. The enum itself also gets an
+/// concatenation of the enum name and the variant name. The generated struct
+/// name is simply the **variant name** (`{Variant}`), and `egui_event::Event`
+/// is implemented for it. The enum itself also gets an
 /// `Event` impl, and a `From<VariantStruct> for Enum` conversion is generated
 /// for every variant.
 ///
@@ -98,9 +99,15 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
 ///   propagated to the generated structs. Annotate the generated types directly if you need
 ///   attributes on them.
 ///
+/// # Field Visibility
+///
+/// The visibility of the generated struct fields matches the visibility of the
+/// enum itself. A `pub enum` generates `pub` fields; a `pub(crate) enum`
+/// generates `pub(crate)` fields; a private enum generates private fields.
+///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust,no_run
 /// use egui_event_macros::EventSet;
 ///
 /// #[derive(EventSet)]
@@ -111,16 +118,16 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
 /// }
 ///
 /// // Generated:
-/// //   pub struct UiActionLogin { pub username: String }
-/// //   pub struct UiActionLogout;
-/// //   pub struct UiActionButtonClicked(pub String);
-/// //   impl Event for UiActionLogin {}
-/// //   impl Event for UiActionLogout {}
-/// //   impl Event for UiActionButtonClicked {}
+/// //   pub struct Login { pub username: String }
+/// //   pub struct Logout;
+/// //   pub struct ButtonClicked(pub String);
+/// //   impl Event for Login {}
+/// //   impl Event for Logout {}
+/// //   impl Event for ButtonClicked {}
 /// //   impl Event for UiAction {}
-/// //   impl From<UiActionLogin> for UiAction { ... }
-/// //   impl From<UiActionLogout> for UiAction { ... }
-/// //   impl From<UiActionButtonClicked> for UiAction { ... }
+/// //   impl From<Login>        for UiAction { ... }
+/// //   impl From<Logout>       for UiAction { ... }
+/// //   impl From<ButtonClicked> for UiAction { ... }
 /// ```
 #[proc_macro_derive(EventSet)]
 pub fn derive_event_set(input: TokenStream) -> TokenStream {
@@ -177,7 +184,7 @@ pub fn derive_event_set(input: TokenStream) -> TokenStream {
 
     for variant in &data_enum.variants {
         let variant_name = &variant.ident;
-        let struct_name = format_ident!("{}{}", enum_name, variant_name);
+        let struct_name = format_ident!("{}", variant_name);
 
         match &variant.fields {
             Fields::Unit => {

@@ -400,7 +400,7 @@ fn dispatcher_fn_handler() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    let _ = dispatcher.on(handle_ping);
+    let _ = dispatcher.on(&registry, handle_ping);
     registry.send(Ping);
     dispatcher.dispatch(&mut app, &registry);
 
@@ -413,7 +413,7 @@ fn dispatcher_method_handler() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    let _ = dispatcher.on(App::on_ping);
+    let _ = dispatcher.on(&registry, App::on_ping);
     registry.send(Ping);
     dispatcher.dispatch(&mut app, &registry);
 
@@ -426,7 +426,7 @@ fn dispatcher_closure_handler() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    let _ = dispatcher.on(|app: &mut App, event: &Count| {
+    let _ = dispatcher.on(&registry, |app: &mut App, event: &Count| {
         app.counts.push(event.0);
     });
 
@@ -444,8 +444,8 @@ fn dispatcher_multiple_handlers_same_event() {
     let mut app = App::default();
 
     // Two handlers for the same event type
-    let _ = dispatcher.on(App::on_count);
-    let _ = dispatcher.on(|app: &mut App, event: &Count| {
+    let _ = dispatcher.on(&registry, App::on_count);
+    let _ = dispatcher.on(&registry, |app: &mut App, event: &Count| {
         app.pings += event.0 as usize; // reuse pings field for testing
     });
 
@@ -462,9 +462,9 @@ fn dispatcher_multiple_event_types() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    let _ = dispatcher.on(App::on_ping);
-    let _ = dispatcher.on(App::on_count);
-    let _ = dispatcher.on(|app: &mut App, event: &Message| {
+    let _ = dispatcher.on(&registry, App::on_ping);
+    let _ = dispatcher.on(&registry, App::on_count);
+    let _ = dispatcher.on(&registry, |app: &mut App, event: &Message| {
         app.messages.push(event.text.clone());
     });
 
@@ -487,7 +487,7 @@ fn dispatcher_tracks_cursor_position() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    let _ = dispatcher.on(App::on_count);
+    let _ = dispatcher.on(&registry, App::on_count);
 
     // First dispatch
     registry.send(Count(1));
@@ -506,7 +506,7 @@ fn dispatcher_no_events_no_call() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    let _ = dispatcher.on(App::on_ping);
+    let _ = dispatcher.on(&registry, App::on_ping);
     registry.register_event::<Ping>();
 
     // Dispatch with no events sent
@@ -521,32 +521,34 @@ fn dispatcher_unregistered_event_type_is_noop() {
     let mut app = App::default();
 
     // Handler registered, but event type never sent/registered in registry
-    let _ = dispatcher.on(App::on_ping);
+    let _ = dispatcher.on(&registry, App::on_ping);
     dispatcher.dispatch(&mut app, &registry);
     assert_eq!(app.pings, 0);
 }
 
 #[test]
 fn dispatcher_has_handler_and_count() {
+    let registry = EventRegistry::new();
     let mut dispatcher = Dispatcher::<App>::new();
 
     assert!(!dispatcher.has_handler::<Ping>());
     assert_eq!(dispatcher.handler_count::<Ping>(), 0);
 
-    let _ = dispatcher.on(App::on_ping);
+    let _ = dispatcher.on(&registry, App::on_ping);
     assert!(dispatcher.has_handler::<Ping>());
     assert_eq!(dispatcher.handler_count::<Ping>(), 1);
 
-    let _ = dispatcher.on(|_app: &mut App, _e: &Ping| {});
+    let _ = dispatcher.on(&registry, |_app: &mut App, _e: &Ping| {});
     assert_eq!(dispatcher.handler_count::<Ping>(), 2);
     assert!(!dispatcher.has_handler::<Count>());
 }
 
 #[test]
 fn dispatcher_clear_removes_all_handlers() {
+    let registry = EventRegistry::new();
     let mut dispatcher = Dispatcher::<App>::new();
-    let _ = dispatcher.on(App::on_ping);
-    let _ = dispatcher.on(App::on_count);
+    let _ = dispatcher.on(&registry, App::on_ping);
+    let _ = dispatcher.on(&registry, App::on_count);
 
     dispatcher.clear();
     assert!(!dispatcher.has_handler::<Ping>());
@@ -565,7 +567,7 @@ fn dispatcher_survives_update_cycle() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    let _ = dispatcher.on(App::on_count);
+    let _ = dispatcher.on(&registry, App::on_count);
 
     // Frame 1: send and dispatch
     registry.send(Count(1));
@@ -658,7 +660,7 @@ fn dispatcher_late_registration_skips_prior_frame_events() {
 
     // Frame 2: register handler AFTER the frame boundary.
     // These prior-frame events must NOT be delivered to the late handler.
-    let _ = dispatcher.on(App::on_count);
+    let _ = dispatcher.on(&registry, App::on_count);
 
     // Send a fresh event in the current frame.
     registry.send(Count(3));
@@ -676,7 +678,7 @@ fn dispatcher_remove_handler() {
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();
 
-    let id = dispatcher.on(App::on_ping);
+    let id = dispatcher.on(&registry, App::on_ping);
     assert!(dispatcher.has_handler::<Ping>());
     assert_eq!(dispatcher.handler_count::<Ping>(), 1);
 
@@ -855,10 +857,10 @@ fn signal_registry_observer_id_globally_unique() {
 // ── New regression/coverage tests ───────────────────────────────────────────
 
 #[test]
-fn dispatcher_cross_type_call_order_is_bucket_order() {
-    // Handlers for different event types fire in the order their event type's
-    // *first* handler was registered (bucket order), not the global interleaved
-    // registration sequence.
+fn dispatcher_cross_type_call_order_is_registration_order() {
+    // Handlers for different event types fire in the globally-interleaved
+    // registration sequence — A1, B1, A2 registration order produces
+    // A1 → B1 → A2 call order, not bucket-first A1 → A2 → B1.
     struct A;
     impl Event for A {}
     struct B;
@@ -873,18 +875,18 @@ fn dispatcher_cross_type_call_order_is_bucket_order() {
     let mut registry = EventRegistry::new();
     let mut state = State::default();
 
-    // Register A first (bucket A created at slot 0), then B (bucket B at slot 1),
-    // then a second A handler (appended to existing bucket A).
-    let _ = dispatcher.on(|s: &mut State, _: &A| s.log.push("A1"));
-    let _ = dispatcher.on(|s: &mut State, _: &B| s.log.push("B1"));
-    let _ = dispatcher.on(|s: &mut State, _: &A| s.log.push("A2"));
+    // Register A first, then B, then a second A handler.
+    // With a flat Vec, dispatch order equals registration order.
+    let _ = dispatcher.on(&registry, |s: &mut State, _: &A| s.log.push("A1"));
+    let _ = dispatcher.on(&registry, |s: &mut State, _: &B| s.log.push("B1"));
+    let _ = dispatcher.on(&registry, |s: &mut State, _: &A| s.log.push("A2"));
 
     registry.send(A);
     registry.send(B);
     dispatcher.dispatch(&mut state, &registry);
 
-    // Expected: bucket A fires (A1, A2), then bucket B fires (B1).
-    assert_eq!(state.log, vec!["A1", "A2", "B1"]);
+    // Expected: true registration order A1 → B1 → A2.
+    assert_eq!(state.log, vec!["A1", "B1", "A2"]);
 }
 
 #[test]
@@ -973,8 +975,9 @@ fn events_clear_unconsumed_reader_sees_nothing() {
 // ── New coverage tests (audit fixes) ───────────────────────────────────────
 
 #[test]
-fn dispatcher_without_update_sees_all_prior_events() {
-    // Documented edge case: if EventRegistry::update() has never been called
+fn dispatcher_without_update_skips_prior_events() {
+    // Fixed behavior: on() initializes the cursor to event_count() at the time
+    // of registration. Even without update(), pre-existing events are skipped.
     // when the handler first dispatches, frame_start_event_count is 0, so the
     // reader starts at cursor 0 and sees ALL events ever sent — including those
     // sent before the handler was registered.
@@ -987,16 +990,17 @@ fn dispatcher_without_update_sees_all_prior_events() {
     registry.send(Count(2));
 
     // Register handler after events are already buffered.
-    let _ = dispatcher.on(App::on_count);
+    let _ = dispatcher.on(&registry, App::on_count);
 
     // One more event after registration.
     registry.send(Count(3));
 
     dispatcher.dispatch(&mut app, &registry);
 
-    // Because update() was never called, frame_start_event_count == 0,
-    // so the handler sees every event from the very beginning.
-    assert_eq!(app.counts, vec![1, 2, 3]);
+    // Because update() was never called before on(), event_count() == 2 at the
+    // time of registration. The handler cursor starts at 2, so it skips Count(1)
+    // and Count(2) — only the event sent *after* registration is delivered.
+    assert_eq!(app.counts, vec![3]);
 }
 
 #[test]
@@ -1019,10 +1023,11 @@ fn event_cursor_is_fused() {
 
 #[test]
 fn dispatcher_debug_format() {
+    let registry = EventRegistry::new();
     let mut dispatcher = Dispatcher::<App>::new();
-    let _ = dispatcher.on(App::on_ping);
-    let _ = dispatcher.on(App::on_count);
-    let _ = dispatcher.on(App::on_count);
+    let _ = dispatcher.on(&registry, App::on_ping);
+    let _ = dispatcher.on(&registry, App::on_count);
+    let _ = dispatcher.on(&registry, App::on_count);
     let dbg = format!("{:?}", dispatcher);
     assert!(dbg.contains("Dispatcher"), "missing type name: {dbg}");
     assert!(

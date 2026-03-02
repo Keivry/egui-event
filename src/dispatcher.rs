@@ -3,9 +3,6 @@ use {
     std::{any::TypeId, fmt, marker::PhantomData},
 };
 
-/// Type alias to avoid repetitive verbose type in `Dispatcher`.
-type HandlerBucket<S> = Vec<(HandlerId, Box<dyn AnyHandler<S>>)>;
-
 /// A unique identifier for a handler registered with a [`Dispatcher<S>`].
 ///
 /// Use the returned `HandlerId` from [`Dispatcher::on`] to remove a specific
@@ -19,22 +16,19 @@ trait AnyHandler<S>: Send + Sync {
     fn dispatch(&mut self, state: &mut S, registry: &EventRegistry);
 }
 
-/// Typed handler wrapping `FnMut(&mut S, &E)` with a lazily-initialized [`EventReader<E>`].
+/// Typed handler wrapping `FnMut(&mut S, &E)` with an [`EventReader<E>`]
+/// initialized at registration time.
 ///
-/// The reader is initialized on the **first call to `dispatch()`** using
-/// [`Events::frame_start_event_count`](crate::Events::frame_start_event_count).
-/// This means the handler sees all events sent since the **start of the current
-/// frame** (i.e. since the last [`EventRegistry::update`](crate::EventRegistry::update)),
-/// including events that were sent *before* the handler was registered in the same
-/// frame. Only events from previous frames are skipped.
+/// The reader's cursor is set to the event type's current
+/// [`event_count`](crate::Events::event_count) at the moment
+/// [`Dispatcher::on`] is called. This means the handler **only sees events
+/// sent after it was registered** — all prior events are skipped.
 ///
-/// **Edge case**: if [`EventRegistry::update`](crate::EventRegistry::update) has
-/// never been called when the handler is first dispatched, the reader starts at
-/// cursor 0 and will see *all* events ever sent, including those sent before this
-/// handler was registered.
+/// If event type `E` has never been sent when the handler is registered,
+/// the cursor starts at 0, which is correct because no prior events exist.
 struct TypedHandler<S, E: Event, F: FnMut(&mut S, &E)> {
     handler: F,
-    reader: Option<EventReader<E>>,
+    reader: EventReader<E>,
     _phantom: PhantomData<fn(&mut S)>,
 }
 
@@ -44,10 +38,7 @@ where
 {
     fn dispatch(&mut self, state: &mut S, registry: &EventRegistry) {
         if let Some(events) = registry.try_events::<E>() {
-            let reader = self
-                .reader
-                .get_or_insert_with(|| EventReader::with_start(events.frame_start_event_count()));
-            for event in reader.read(events) {
+            for event in self.reader.read(events) {
                 (self.handler)(state, event);
             }
         }
@@ -59,18 +50,17 @@ where
 /// Each handler owns an independent [`EventReader`], tracking its read position
 /// so it only processes events it hasn't seen yet.
 ///
-/// Handlers are stored in a `Vec` of event-type buckets. Handlers for the
-/// **same event type** are called in registration order within their bucket.
-/// When multiple event types are in play, buckets are iterated in the order
-/// their event type's **first** handler was registered — so registering
-/// `A1`, `B1`, `A2` produces call order `A1, A2, B1` (not `A1, B1, A2`).
+/// Handlers are called in **strict registration order** — the exact sequence
+/// in which [`on`](Self::on) was called, regardless of event type.
+/// Registering handlers for types `A`, `B`, `A` (in that order) produces
+/// call order `A1, B1, A2` — a true global registration sequence.
 ///
 /// # Handler forms
 ///
 /// All of the following work as handlers:
 ///
 /// ```rust
-/// use egui_event::{Dispatcher, Event};
+/// use egui_event::{Dispatcher, Event, EventRegistry};
 ///
 /// struct MyEvent;
 /// impl Event for MyEvent {}
@@ -86,27 +76,27 @@ where
 ///
 /// fn free_handler(app: &mut App, _e: &MyEvent) { app.count += 1; }
 ///
+/// let registry = EventRegistry::new();
 /// let mut dispatcher = Dispatcher::<App>::new();
 ///
 /// // Free function
-/// let _ = dispatcher.on(free_handler);
+/// let _ = dispatcher.on(&registry, free_handler);
 ///
 /// // Associated method (Rust desugars &mut self → first param)
-/// let _ = dispatcher.on(App::on_event);
+/// let _ = dispatcher.on(&registry, App::on_event);
 ///
 /// // Closure
-/// let _ = dispatcher.on(|app: &mut App, _e: &MyEvent| {
+/// let _ = dispatcher.on(&registry, |app: &mut App, _e: &MyEvent| {
 ///     app.count += 1;
 /// });
 /// ```
 pub struct Dispatcher<S: 'static> {
-    /// Handlers stored in registration order for deterministic dispatch.
+    /// Handlers in strict registration order.
     ///
-    /// Each entry is `(TypeId, bucket)` where the bucket holds all handlers
-    /// for that event type in their own registration order.
-    /// A new `(TypeId, bucket)` entry is appended the first time a handler
-    /// for a given event type is registered via [`on`](Self::on).
-    handlers: Vec<(TypeId, HandlerBucket<S>)>,
+    /// Each entry is `(HandlerId, TypeId, handler_impl)`. Iterating this Vec
+    /// in order produces the globally-interleaved registration sequence —
+    /// registering A1, B1, A2 calls them as A1 → B1 → A2 during dispatch.
+    handlers: Vec<(HandlerId, TypeId, Box<dyn AnyHandler<S>>)>,
     next_id: u64,
 }
 
@@ -125,8 +115,10 @@ impl<S: 'static> Dispatcher<S> {
 
     /// Register a handler for event type `E`.
     ///
-    /// The handler will be called with `(&mut S, &E)` for each unread event
-    /// when [`dispatch`](Self::dispatch) is called.
+    /// The handler's cursor is initialized to the **current event count** of
+    /// type `E` in `registry` at the time of this call, so it will only see
+    /// events sent *after* registration. If `E` has never been sent yet, the
+    /// cursor starts at 0 — correct, since there are no prior events to skip.
     ///
     /// Multiple handlers can be registered for the same event type;
     /// each maintains an independent read cursor.
@@ -135,61 +127,49 @@ impl<S: 'static> Dispatcher<S> {
     /// via [`remove_handler`](Self::remove_handler).
     pub fn on<E: Event>(
         &mut self,
+        registry: &EventRegistry,
         handler: impl FnMut(&mut S, &E) + Send + Sync + 'static,
     ) -> HandlerId {
         let id = HandlerId(self.next_id);
         self.next_id += 1;
+        let start = registry.try_events::<E>().map_or(0, |e| e.event_count());
         let typed = TypedHandler {
             handler,
-            reader: None,
+            reader: EventReader::with_start(start),
             _phantom: PhantomData,
         };
-        let type_id = TypeId::of::<E>();
-        if let Some((_, bucket)) = self.handlers.iter_mut().find(|(tid, _)| *tid == type_id) {
-            bucket.push((id, Box::new(typed)));
-        } else {
-            self.handlers.push((type_id, vec![(id, Box::new(typed))]));
-        }
+        self.handlers.push((id, TypeId::of::<E>(), Box::new(typed)));
         id
     }
 
     /// Removes the handler with the given `id`.
     ///
     /// Returns `true` if the handler was found and removed, `false` otherwise.
-    /// Searches all event-type buckets to find `id` — O(total registered handlers).
-    /// Uses `Vec::remove` to preserve registration order within the same event-type bucket.
+    /// Uses `Vec::remove` to preserve registration order — O(total handlers).
     pub fn remove_handler(&mut self, id: HandlerId) -> bool {
-        for i in 0..self.handlers.len() {
-            if let Some(pos) = self.handlers[i].1.iter().position(|(hid, _)| *hid == id) {
-                let _ = self.handlers[i].1.remove(pos);
-                if self.handlers[i].1.is_empty() {
-                    let _ = self.handlers.remove(i);
-                }
-                return true;
-            }
+        if let Some(pos) = self.handlers.iter().position(|(hid, ..)| *hid == id) {
+            let _ = self.handlers.remove(pos);
+            true
+        } else {
+            false
         }
-        false
     }
 
     /// Dispatch all pending events to their registered handlers.
     ///
     /// Each handler only sees events it hasn't processed yet (cursor-based).
-    /// Handlers are called in registration order across all event types.
+    /// Handlers are called in strict registration order across all event types.
     /// Call this once per frame, after [`EventRegistry::update`].
     pub fn dispatch(&mut self, state: &mut S, registry: &EventRegistry) {
-        for (_, bucket) in &mut self.handlers {
-            for (_, handler) in bucket.iter_mut() {
-                handler.dispatch(state, registry);
-            }
+        for (_, _, handler) in &mut self.handlers {
+            handler.dispatch(state, registry);
         }
     }
 
     /// Returns `true` if any handler is registered for event type `E`.
     pub fn has_handler<E: Event>(&self) -> bool {
         let type_id = TypeId::of::<E>();
-        self.handlers
-            .iter()
-            .any(|(tid, bucket)| *tid == type_id && !bucket.is_empty())
+        self.handlers.iter().any(|(_, tid, _)| *tid == type_id)
     }
 
     /// Returns the number of handlers registered for event type `E`.
@@ -197,8 +177,8 @@ impl<S: 'static> Dispatcher<S> {
         let type_id = TypeId::of::<E>();
         self.handlers
             .iter()
-            .find(|(tid, _)| *tid == type_id)
-            .map_or(0, |(_, h)| h.len())
+            .filter(|(_, tid, _)| *tid == type_id)
+            .count()
     }
 
     /// Removes all registered handlers.
@@ -207,10 +187,16 @@ impl<S: 'static> Dispatcher<S> {
 
 impl<S: 'static> fmt::Debug for Dispatcher<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let total: usize = self.handlers.iter().map(|(_, v)| v.len()).sum();
+        // Count distinct event types via linear scan (n is typically small).
+        let mut seen: Vec<TypeId> = Vec::new();
+        for (_, tid, _) in &self.handlers {
+            if !seen.contains(tid) {
+                seen.push(*tid);
+            }
+        }
         f.debug_struct("Dispatcher")
-            .field("event_type_count", &self.handlers.len())
-            .field("total_handlers", &total)
+            .field("event_type_count", &seen.len())
+            .field("total_handlers", &self.handlers.len())
             .finish_non_exhaustive()
     }
 }

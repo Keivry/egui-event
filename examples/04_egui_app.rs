@@ -86,15 +86,14 @@ struct MyApp {
 
 impl MyApp {
     fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        let registry = EventRegistry::new();
         let mut dispatcher = Dispatcher::new();
 
         // Register handlers — Type::method form
-        let _ = dispatcher.on(AppState::on_increment);
-        let _ = dispatcher.on(AppState::on_decrement);
-        let _ = dispatcher.on(AppState::on_reset);
-        let _ = dispatcher.on(AppState::on_set_step);
-
-        let registry = EventRegistry::new();
+        let _ = dispatcher.on(&registry, AppState::on_increment);
+        let _ = dispatcher.on(&registry, AppState::on_decrement);
+        let _ = dispatcher.on(&registry, AppState::on_reset);
+        let _ = dispatcher.on(&registry, AppState::on_set_step);
 
         Self {
             registry,

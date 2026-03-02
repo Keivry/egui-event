@@ -19,6 +19,8 @@ trait AnySlot<S>: Send + Sync {
     fn emit_any(&mut self, state: &mut S, event: &dyn Any);
     fn remove(&mut self, id: ObserverId) -> bool;
     fn observer_count(&self) -> usize;
+    /// Returns all [`ObserverId`]s stored in this slot.
+    fn observer_ids(&self) -> Vec<ObserverId>;
 }
 
 type ObserverEntry<S, E> = (ObserverId, Box<dyn FnMut(&mut S, &E) + Send + Sync>);
@@ -50,6 +52,8 @@ impl<S: 'static, E: Event> AnySlot<S> for TypedSlot<S, E> {
     }
 
     fn observer_count(&self) -> usize { self.observers.len() }
+
+    fn observer_ids(&self) -> Vec<ObserverId> { self.observers.iter().map(|(id, _)| *id).collect() }
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -113,6 +117,9 @@ impl<S: 'static, E: Event> AnySlot<S> for TypedSlot<S, E> {
 /// ```
 pub struct Signals<S: 'static> {
     slots: AHashMap<TypeId, Box<dyn AnySlot<S>>>,
+    /// Reverse index: maps each [`ObserverId`] back to its event-type [`TypeId`]
+    /// for O(1) lookup in [`remove`](Self::remove).
+    observer_types: AHashMap<ObserverId, TypeId>,
     /// Monotonically increasing counter; makes every [`ObserverId`] globally
     /// unique within this registry instance.
     next_id: u64,
@@ -127,6 +134,7 @@ impl<S: 'static> Signals<S> {
     pub fn new() -> Self {
         Self {
             slots: AHashMap::new(),
+            observer_types: AHashMap::new(),
             next_id: 0,
         }
     }
@@ -158,6 +166,7 @@ impl<S: 'static> Signals<S> {
             .observers
             .push((id, Box::new(f)));
 
+        self.observer_types.insert(id, TypeId::of::<E>());
         id
     }
 
@@ -171,17 +180,23 @@ impl<S: 'static> Signals<S> {
         }
     }
 
-    /// Removes the observer with the given `id` across all event types.
+    /// Removes the observer with the given `id`.
+    ///
+    /// Uses the reverse index for O(1) type lookup, then removes from
+    /// the slot in O(n) where n is the number of observers for that type.
     ///
     /// Returns `true` if found and removed, `false` otherwise.
-    /// O(total registered observers) in the worst case.
     pub fn remove(&mut self, id: ObserverId) -> bool {
-        for slot in self.slots.values_mut() {
-            if slot.remove(id) {
-                return true;
+        if let Some(&type_id) = self.observer_types.get(&id) {
+            self.observer_types.remove(&id);
+            if let Some(slot) = self.slots.get_mut(&type_id) {
+                slot.remove(id)
+            } else {
+                false
             }
+        } else {
+            false
         }
-        false
     }
 
     /// Returns the number of registered observers for event type `E`.
@@ -198,13 +213,24 @@ impl<S: 'static> Signals<S> {
     ///
     /// The internal slot for `E` is removed entirely, so subsequent
     /// [`Debug`] output will not count this type in `event_type_count`.
-    pub fn clear<E: Event>(&mut self) { self.slots.remove(&TypeId::of::<E>()); }
+    pub fn clear<E: Event>(&mut self) {
+        let type_id = TypeId::of::<E>();
+        if let Some(slot) = self.slots.get(&type_id) {
+            for id in slot.observer_ids() {
+                self.observer_types.remove(&id);
+            }
+        }
+        self.slots.remove(&type_id);
+    }
 
     /// Remove all observers for all event types.
     ///
     /// All internal slots are dropped; subsequent [`Debug`] output will
     /// show `event_type_count: 0`.
-    pub fn clear_all(&mut self) { self.slots.clear(); }
+    pub fn clear_all(&mut self) {
+        self.slots.clear();
+        self.observer_types.clear();
+    }
 }
 
 impl<S: 'static> fmt::Debug for Signals<S> {

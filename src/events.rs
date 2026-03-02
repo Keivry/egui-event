@@ -170,11 +170,15 @@ pub(crate) trait AnyEvents: Send + Sync {
 }
 
 impl<E: Event> AnyEvents for Events<E> {
+    // Delegates to the concrete `Self` via `dyn Any` — required for type erasure.
     fn as_any(&self) -> &dyn Any { self }
 
+    // Delegates to the concrete `Self` via `dyn Any` — required for type erasure.
     fn as_any_mut(&mut self) -> &mut dyn Any { self }
 
+    // Delegates to `Events<E>::update()` on the concrete type.
     fn update(&mut self) { self.update(); }
 
+    // Delegates to `Events<E>::clear()` on the concrete type.
     fn clear(&mut self) { self.clear(); }
 }

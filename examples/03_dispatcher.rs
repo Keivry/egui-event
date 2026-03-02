@@ -50,10 +50,10 @@ fn main() {
     let mut app = App::default();
 
     // Register handlers — all three forms
-    let _ = dispatcher.on(App::on_login); // Type::method
-    let _ = dispatcher.on(App::on_logout); // Type::method
-    let _ = dispatcher.on(on_chat); // free fn
-    let _ = dispatcher.on(|app: &mut App, event: &ChatMessage| {
+    let _ = dispatcher.on(&registry, App::on_login); // Type::method
+    let _ = dispatcher.on(&registry, App::on_logout); // Type::method
+    let _ = dispatcher.on(&registry, on_chat); // free fn
+    let _ = dispatcher.on(&registry, |app: &mut App, event: &ChatMessage| {
         // closure
         if app.current_user.is_none() {
             println!("[closure] Dropped message (not logged in): {}", event.text);

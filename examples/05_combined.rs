@@ -172,13 +172,14 @@ struct MyApp {
 
 impl MyApp {
     fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        let registry = EventRegistry::new();
         let mut dispatcher = Dispatcher::<AppState>::new();
-        let _ = dispatcher.on(AppState::on_add_task);
-        let _ = dispatcher.on(AppState::on_toggle_task);
-        let _ = dispatcher.on(AppState::on_clear_completed);
+        let _ = dispatcher.on(&registry, AppState::on_add_task);
+        let _ = dispatcher.on(&registry, AppState::on_toggle_task);
+        let _ = dispatcher.on(&registry, AppState::on_clear_completed);
 
         Self {
-            registry: EventRegistry::new(),
+            registry,
             dispatcher,
             state: AppState::default(),
             input: String::new(),

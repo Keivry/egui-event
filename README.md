@@ -72,23 +72,23 @@ pub enum AppAction {
 }
 
 // Generates:
-//   pub struct AppActionLogin { pub username: String }
-//   pub struct AppActionLogout;
-//   pub struct AppActionButtonClicked(pub String);
-//   impl Event for AppActionLogin {}
-//   impl Event for AppActionLogout {}
-//   impl Event for AppActionButtonClicked {}
+//   pub struct Login { pub username: String }
+//   pub struct Logout;
+//   pub struct ButtonClicked(pub String);
+//   impl Event for Login {}
+//   impl Event for Logout {}
+//   impl Event for ButtonClicked {}
 //   impl Event for AppAction {}          // enum itself stays an Event too
-//   impl From<AppActionLogin>        for AppAction { ... }
-//   impl From<AppActionLogout>       for AppAction { ... }
-//   impl From<AppActionButtonClicked> for AppAction { ... }
+//   impl From<Login>        for AppAction { ... }
+//   impl From<Logout>       for AppAction { ... }
+//   impl From<ButtonClicked> for AppAction { ... }
 
 // Use each variant as an independent event type:
-// registry.send(AppActionLogin { username: "alice".to_string() });
-// registry.send(AppActionLogout);
+// registry.send(Login { username: "alice".to_string() });
+// registry.send(Logout);
 //
 // Or convert to the enum and send that:
-// registry.send(AppActionLogin { username: "alice".to_string() }.into()); // → AppAction::Login
+// registry.send(Login { username: "alice".to_string() }.into()); // → AppAction::Login
 ```
 
 ### `Events<E>` — double-buffered storage
@@ -262,9 +262,9 @@ let mut app = App::default();
 
 // `on()` returns HandlerId — capture it if you need to remove the handler later;
 // use `let _ = dispatcher.on(...)` to explicitly discard it when removal isn't needed.
-let login_id = dispatcher.on(App::on_login);    // Type::method
-let _         = dispatcher.on(on_logout);         // free fn
-let _         = dispatcher.on(|app: &mut App, e: &Login| {  // closure
+let login_id = dispatcher.on(&registry, App::on_login);    // Type::method
+let _         = dispatcher.on(&registry, on_logout);         // free fn
+let _         = dispatcher.on(&registry, |app: &mut App, e: &Login| {  // closure
     println!("Logged in: {}", e.username);
 });
 
@@ -415,24 +415,25 @@ Integration tests + unit tests cover:
 
 The v0.3 release is a complete rewrite. The old `Dispatcher → Pipeline → Process` architecture has been replaced.
 
-## Migration from v0.3 to v0.4
+## Migration from v0.3 to v0.5
 
-Cross-type dispatch order is now **deterministic** — `Dispatcher` stores event-type buckets in a
-`Vec`, so handlers for different event types fire in the order their first handler was registered.
+Cross-type dispatch order is now **strictly deterministic** — `Dispatcher` stores all handlers in a
+flat `Vec` in registration order. Handlers for different event types fire in the exact sequence
+their `on()` calls were made, regardless of event type.
 If your code previously worked around non-deterministic ordering, that workaround can now be removed.
 
-`Dispatcher::on()` now returns a `HandlerId` (`#[must_use]`). Update call sites that previously discarded the return value:
+`Dispatcher::on()` now takes `&EventRegistry` as its first argument and returns a `HandlerId`
+(`#[must_use]`). Update call sites:
 
-```rust
-// before
+```rust,ignore
+// before (v0.4)
 dispatcher.on(App::on_login);
 
-// after (discard explicitly)
-let _ = dispatcher.on(App::on_login);
+// after (v0.5 — pass &registry, discard HandlerId explicitly)
+let _ = dispatcher.on(&registry, App::on_login);
 
 // or capture when you need to remove the handler later
-let id = dispatcher.on(App::on_login);
-dispatcher.remove_handler(id);
+let id = dispatcher.on(&registry, App::on_login);
 ```
 
 | v0.2 | v0.3 |

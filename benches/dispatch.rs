@@ -82,7 +82,7 @@ fn bench_dispatcher_dispatch_1000(c: &mut Criterion) {
         let mut dispatcher = Dispatcher::<u64>::new();
         let mut state: u64 = 0;
 
-        let _ = dispatcher.on(|s: &mut u64, e: &BenchEvent| {
+        let _ = dispatcher.on(&registry, |s: &mut u64, e: &BenchEvent| {
             *s = s.wrapping_add(e.value);
         });
 
