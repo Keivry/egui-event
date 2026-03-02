@@ -139,6 +139,18 @@ impl<S: 'static> Signals<S> {
         }
     }
 
+    /// Creates a registry pre-allocated for `capacity` event-type slots.
+    ///
+    /// Equivalent to [`new`](Self::new) but reserves space for `capacity` event types,
+    /// reducing allocations when many [`observe`](Self::observe) calls are expected.
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            slots: AHashMap::with_capacity(capacity),
+            observer_types: AHashMap::with_capacity(capacity),
+            next_id: 0,
+        }
+    }
+
     /// Register an observer for event type `E`.
     ///
     /// Returns a globally unique [`ObserverId`] scoped to this registry
@@ -187,16 +199,17 @@ impl<S: 'static> Signals<S> {
     ///
     /// Returns `true` if found and removed, `false` otherwise.
     pub fn remove(&mut self, id: ObserverId) -> bool {
-        if let Some(&type_id) = self.observer_types.get(&id) {
+        let Some(&type_id) = self.observer_types.get(&id) else {
+            return false;
+        };
+        let removed = self
+            .slots
+            .get_mut(&type_id)
+            .is_some_and(|slot| slot.remove(id));
+        if removed {
             self.observer_types.remove(&id);
-            if let Some(slot) = self.slots.get_mut(&type_id) {
-                slot.remove(id)
-            } else {
-                false
-            }
-        } else {
-            false
         }
+        removed
     }
 
     /// Returns the number of registered observers for event type `E`.

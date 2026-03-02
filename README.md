@@ -375,7 +375,7 @@ registry.remove(logout_id);
 
 ```toml
 [dependencies]
-egui-event = { version = "0.4", features = ["macros"] }
+egui-event = { version = "0.5", features = ["macros"] }
 ```
 
 ## Testing

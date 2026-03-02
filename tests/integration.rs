@@ -978,9 +978,6 @@ fn events_clear_unconsumed_reader_sees_nothing() {
 fn dispatcher_without_update_skips_prior_events() {
     // Fixed behavior: on() initializes the cursor to event_count() at the time
     // of registration. Even without update(), pre-existing events are skipped.
-    // when the handler first dispatches, frame_start_event_count is 0, so the
-    // reader starts at cursor 0 and sees ALL events ever sent — including those
-    // sent before the handler was registered.
     let mut registry = EventRegistry::new();
     let mut dispatcher = Dispatcher::<App>::new();
     let mut app = App::default();

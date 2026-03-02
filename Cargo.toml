@@ -3,7 +3,7 @@ members = [".", "egui-event-macros"]
 
 [package]
 name = "egui-event"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 description = "Type-safe event system for egui applications, inspired by bevy's Events<T>"
 license = "MIT"

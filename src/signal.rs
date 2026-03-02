@@ -76,6 +76,17 @@ impl<E: Event> Signal<E> {
         }
     }
 
+    /// Creates a signal pre-allocated for `capacity` observers.
+    ///
+    /// Equivalent to [`new`](Self::new) but reserves space for `capacity` observers,
+    /// reducing allocations when many [`observe`](Self::observe) calls are expected.
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            observers: Vec::with_capacity(capacity),
+            next_id: 0,
+        }
+    }
+
     /// Registers an observer closure, returning a unique [`ObserverId`].
     ///
     /// Observers are called in registration order when [`emit`](Self::emit) is

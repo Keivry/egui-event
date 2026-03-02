@@ -100,20 +100,6 @@ impl<E: Event> Events<E> {
 
     pub fn event_count(&self) -> usize { self.event_count }
 
-    /// Returns the `event_count` at the start of the current write buffer.
-    ///
-    /// Equivalent to the global event count at the time of the most recent
-    /// [`update`](Self::update) call (or 0 if `update` has never been called).
-    ///
-    /// Used by [`Dispatcher`](crate::Dispatcher) to initialize a newly-registered
-    /// handler's cursor. A handler initialized here will see **all events from the
-    /// current frame**, including events sent before the handler was registered in
-    /// the same frame. Only events from prior frames are skipped.
-    pub fn frame_start_event_count(&self) -> usize {
-        let (_, current) = self.buffers();
-        current.start_event_count
-    }
-
     fn buffers(&self) -> (&EventSequence<E>, &EventSequence<E>) {
         if self.write_to_b {
             (&self.events_a, &self.events_b)

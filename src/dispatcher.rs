@@ -37,10 +37,12 @@ where
     F: FnMut(&mut S, &E) + Send + Sync + 'static,
 {
     fn dispatch(&mut self, state: &mut S, registry: &EventRegistry) {
-        if let Some(events) = registry.try_events::<E>() {
-            for event in self.reader.read(events) {
-                (self.handler)(state, event);
-            }
+        let Some(events) = registry.try_events::<E>() else { return };
+        if events.event_count() <= self.reader.last_event_count {
+            return;
+        }
+        for event in self.reader.read(events) {
+            (self.handler)(state, event);
         }
     }
 }
@@ -109,6 +111,17 @@ impl<S: 'static> Dispatcher<S> {
     pub fn new() -> Self {
         Self {
             handlers: Vec::new(),
+            next_id: 0,
+        }
+    }
+
+    /// Creates a dispatcher pre-allocated for `capacity` handlers.
+    ///
+    /// Equivalent to [`new`](Self::new) but reserves space for `capacity` handlers,
+    /// reducing allocations during bulk registration.
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            handlers: Vec::with_capacity(capacity),
             next_id: 0,
         }
     }
@@ -187,13 +200,8 @@ impl<S: 'static> Dispatcher<S> {
 
 impl<S: 'static> fmt::Debug for Dispatcher<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Count distinct event types via linear scan (n is typically small).
-        let mut seen: Vec<TypeId> = Vec::new();
-        for (_, tid, _) in &self.handlers {
-            if !seen.contains(tid) {
-                seen.push(*tid);
-            }
-        }
+        let seen: ahash::AHashSet<TypeId> =
+            self.handlers.iter().map(|(_, tid, _)| *tid).collect();
         f.debug_struct("Dispatcher")
             .field("event_type_count", &seen.len())
             .field("total_handlers", &self.handlers.len())
