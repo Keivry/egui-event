@@ -53,11 +53,27 @@ impl EventRegistry {
             .send(event);
     }
 
+    /// Returns a shared reference to the event storage for type `E`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if event type `E` has not been registered (i.e. [`send`](Self::send)
+    /// has never been called for `E` and [`register_event`](Self::register_event)
+    /// has not been invoked). Use [`try_events`](Self::try_events) for a
+    /// non-panicking variant.
     pub fn events<E: Event>(&self) -> &Events<E> {
         self.try_events()
             .unwrap_or_else(|| panic!("Event type '{}' not registered", type_name::<E>()))
     }
 
+    /// Returns an exclusive reference to the event storage for type `E`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if event type `E` has not been registered (i.e. [`send`](Self::send)
+    /// has never been called for `E` and [`register_event`](Self::register_event)
+    /// has not been invoked). Use [`try_events_mut`](Self::try_events_mut) for a
+    /// non-panicking variant.
     pub fn events_mut<E: Event>(&mut self) -> &mut Events<E> {
         self.try_events_mut()
             .unwrap_or_else(|| panic!("Event type '{}' not registered", type_name::<E>()))

@@ -4,6 +4,7 @@ use {crate::Event, std::fmt};
 ///
 /// Use the returned `ObserverId` from [`Signal::observe`] to selectively
 /// remove an observer with [`Signal::remove`].
+#[must_use = "store the ObserverId to call remove() later; if removal is not needed, use `let _ = sig.observe(...)`"]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ObserverId(u64);
 
@@ -168,9 +169,9 @@ mod tests {
     #[test]
     fn signal_observe_increments_count() {
         let mut sig: Signal<Ping> = Signal::new();
-        sig.observe(|_| {});
+        let _ = sig.observe(|_| {});
         assert_eq!(sig.observer_count(), 1);
-        sig.observe(|_| {});
+        let _ = sig.observe(|_| {});
         assert_eq!(sig.observer_count(), 2);
     }
 
@@ -179,7 +180,7 @@ mod tests {
         let mut sig: Signal<Value> = Signal::new();
         let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let recv_clone = received.clone();
-        sig.observe(move |e: &Value| recv_clone.lock().unwrap().push(e.0));
+        let _ = sig.observe(move |e: &Value| recv_clone.lock().unwrap().push(e.0));
 
         sig.emit(&Value(1));
         sig.emit(&Value(2));
@@ -193,10 +194,10 @@ mod tests {
         let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
         let log1 = log.clone();
-        sig.observe(move |e: &Value| log1.lock().unwrap().push(format!("A:{}", e.0)));
+        let _ = sig.observe(move |e: &Value| log1.lock().unwrap().push(format!("A:{}", e.0)));
 
         let log2 = log.clone();
-        sig.observe(move |e: &Value| log2.lock().unwrap().push(format!("B:{}", e.0)));
+        let _ = sig.observe(move |e: &Value| log2.lock().unwrap().push(format!("B:{}", e.0)));
 
         sig.emit(&Value(42));
 
@@ -231,8 +232,8 @@ mod tests {
     #[test]
     fn signal_clear_removes_all_observers() {
         let mut sig: Signal<Ping> = Signal::new();
-        sig.observe(|_| {});
-        sig.observe(|_| {});
+        let _ = sig.observe(|_| {});
+        let _ = sig.observe(|_| {});
         sig.clear();
         assert!(sig.is_empty());
     }
@@ -257,7 +258,7 @@ mod tests {
         // Verify closures can capture mutable state via Arc<Mutex<_>>.
         let acc = std::sync::Arc::new(std::sync::Mutex::new(0i32));
         let acc_clone = acc.clone();
-        sig.observe(move |e: &Value| *acc_clone.lock().unwrap() += e.0);
+        let _ = sig.observe(move |e: &Value| *acc_clone.lock().unwrap() += e.0);
 
         sig.emit(&Value(3));
         sig.emit(&Value(7));

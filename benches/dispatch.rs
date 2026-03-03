@@ -104,7 +104,7 @@ fn bench_signal_emit_1000(c: &mut Criterion) {
         let mut sig = Signal::<BenchEvent>::new();
         let acc = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let acc_clone = acc.clone();
-        sig.observe(move |e: &BenchEvent| {
+        let _ = sig.observe(move |e: &BenchEvent| {
             acc_clone.fetch_add(e.value, std::sync::atomic::Ordering::Relaxed);
         });
 

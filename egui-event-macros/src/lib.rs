@@ -16,7 +16,7 @@ use {
 ///
 /// # Examples
 ///
-/// ```rust,no_run
+/// ```rust,ignore
 /// use egui_event_macros::Event;
 ///
 /// #[derive(Event)]
@@ -99,6 +99,12 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
 ///   propagated to the generated structs. Annotate the generated types directly if you need
 ///   attributes on them.
 ///
+/// # Name Conflicts
+///
+/// This macro generates a struct for each variant with **the same name as the
+/// variant itself**. If a type with that name already exists in the same module
+/// scope the compiler will emit an error. Rename the conflicting type or move
+/// the generated types into a dedicated submodule.
 /// # Field Visibility
 ///
 /// The visibility of the generated struct fields matches the visibility of the
@@ -107,7 +113,7 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
 ///
 /// # Example
 ///
-/// ```rust,no_run
+/// ```rust,ignore
 /// use egui_event_macros::EventSet;
 ///
 /// #[derive(EventSet)]

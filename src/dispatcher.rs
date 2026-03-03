@@ -37,7 +37,9 @@ where
     F: FnMut(&mut S, &E) + Send + Sync + 'static,
 {
     fn dispatch(&mut self, state: &mut S, registry: &EventRegistry) {
-        let Some(events) = registry.try_events::<E>() else { return };
+        let Some(events) = registry.try_events::<E>() else {
+            return;
+        };
         if events.event_count() <= self.reader.last_event_count {
             return;
         }
@@ -200,8 +202,7 @@ impl<S: 'static> Dispatcher<S> {
 
 impl<S: 'static> fmt::Debug for Dispatcher<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let seen: ahash::AHashSet<TypeId> =
-            self.handlers.iter().map(|(_, tid, _)| *tid).collect();
+        let seen: ahash::AHashSet<TypeId> = self.handlers.iter().map(|(_, tid, _)| *tid).collect();
         f.debug_struct("Dispatcher")
             .field("event_type_count", &seen.len())
             .field("total_handlers", &self.handlers.len())

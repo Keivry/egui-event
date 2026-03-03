@@ -598,7 +598,7 @@ fn signal_emit_calls_observer() {
     let mut sig = Signal::<Count>::new();
     let received: Arc<Mutex<Vec<i32>>> = Arc::new(Mutex::new(Vec::new()));
     let recv = received.clone();
-    sig.observe(move |e: &Count| recv.lock().unwrap().push(e.0));
+    let _ = sig.observe(move |e: &Count| recv.lock().unwrap().push(e.0));
     sig.emit(&Count(1));
     sig.emit(&Count(2));
     assert_eq!(*received.lock().unwrap(), vec![1, 2]);
@@ -1108,5 +1108,119 @@ fn signals_clear_all_resets_debug_counts() {
     assert!(
         dbg.contains("total_observers: 0"),
         "should be 0 after clear_all: {dbg}"
+    );
+}
+
+// ── Missing coverage (audit fixes) ─────────────────────────────────────────
+
+// Test #1: with_capacity constructors
+#[test]
+fn signal_with_capacity_works() {
+    let mut sig: Signal<Count> = Signal::with_capacity(8);
+    assert!(sig.is_empty());
+    let _ = sig.observe(|_: &Count| {});
+    assert_eq!(sig.observer_count(), 1);
+}
+
+#[test]
+fn dispatcher_with_capacity_works() {
+    let registry = EventRegistry::new();
+    let mut d: Dispatcher<App> = Dispatcher::with_capacity(4);
+    assert!(!d.has_handler::<Ping>());
+    let _ = d.on(&registry, App::on_ping);
+    assert!(d.has_handler::<Ping>());
+}
+
+#[test]
+fn signals_with_capacity_works() {
+    let mut reg: Signals<AppState> = Signals::with_capacity(4);
+    assert!(!reg.has_observers::<Increment>());
+    let _ = reg.observe(|_s: &mut AppState, _e: &Increment| {});
+    assert_eq!(reg.observer_count::<Increment>(), 1);
+}
+
+// Test #2: dispatch() idempotency — already-consumed events are not re-delivered
+#[test]
+fn dispatcher_dispatch_idempotent_after_consume() {
+    let mut registry = EventRegistry::new();
+    let mut dispatcher = Dispatcher::<App>::new();
+    let mut app = App::default();
+
+    let _ = dispatcher.on(&registry, App::on_ping);
+    registry.send(Ping);
+    dispatcher.dispatch(&mut app, &registry);
+    assert_eq!(app.pings, 1);
+
+    // Calling dispatch again without new events must not re-fire.
+    dispatcher.dispatch(&mut app, &registry);
+    assert_eq!(
+        app.pings, 1,
+        "dispatch() must not re-deliver consumed events"
+    );
+}
+
+// Test #3: Signals::clear_all() then re-observe and emit
+#[test]
+fn signals_clear_all_then_readd_and_emit() {
+    let mut reg = Signals::<AppState>::new();
+    let mut state = AppState::default();
+
+    let _ = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0);
+    reg.emit(&mut state, &Increment(1));
+    assert_eq!(state.value, 1);
+
+    // Clear all observers.
+    reg.clear_all();
+    reg.emit(&mut state, &Increment(99));
+    assert_eq!(state.value, 1, "no observers after clear_all");
+
+    // Re-register and verify normal operation resumes.
+    let _ = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0);
+    reg.emit(&mut state, &Increment(5));
+    assert_eq!(state.value, 6);
+}
+
+// Test #4: Signal::emit() with zero observers is a no-op
+#[test]
+fn signal_emit_zero_observers_noop() {
+    let mut sig = Signal::<Count>::new();
+    // Must not panic and must not affect anything.
+    sig.emit(&Count(42));
+    assert!(sig.is_empty());
+}
+
+// Test #5: Events::iter_from() — non-tracking cursor
+#[test]
+fn events_iter_from_non_tracking() {
+    let mut events = Events::<Count>::new();
+    events.send(Count(10));
+    events.send(Count(20));
+    events.send(Count(30));
+
+    // iter_from(0) should yield all three events.
+    let all: Vec<i32> = events.iter_from(0).map(|e: &Count| e.0).collect();
+    assert_eq!(all, vec![10, 20, 30]);
+
+    // iter_from(2) should skip the first two (event_count indices 0 and 1).
+    let tail: Vec<i32> = events.iter_from(2).map(|e: &Count| e.0).collect();
+    assert_eq!(tail, vec![30]);
+
+    // A second call with the same start reproduces the same slice (no side-effects).
+    let again: Vec<i32> = events.iter_from(0).map(|e: &Count| e.0).collect();
+    assert_eq!(again, vec![10, 20, 30], "iter_from must be non-mutating");
+}
+
+// Test #6: EventRegistry Debug format
+#[test]
+fn registry_debug_format() {
+    let mut registry = EventRegistry::new();
+    registry.send(Ping);
+    registry.send(Count(1));
+    let dbg = format!("{:?}", registry);
+    assert!(dbg.contains("EventRegistry"), "missing type name: {dbg}");
+    // Two distinct event types registered.
+    assert!(
+        dbg.contains("registered_types: 2"),
+        "wrong registered_types: {dbg}"
     );
 }

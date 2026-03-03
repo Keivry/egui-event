@@ -139,10 +139,12 @@ impl<S: 'static> Signals<S> {
         }
     }
 
-    /// Creates a registry pre-allocated for `capacity` event-type slots.
+    /// Creates a registry pre-allocated for `capacity` distinct event types.
     ///
-    /// Equivalent to [`new`](Self::new) but reserves space for `capacity` event types,
-    /// reducing allocations when many [`observe`](Self::observe) calls are expected.
+    /// Equivalent to [`new`](Self::new) but reserves space for `capacity` event-type
+    /// slots in the internal maps, reducing allocations when observers for many
+    /// different event types are expected. This is **not** the total observer count —
+    /// individual `Vec`s within each slot are allocated lazily.
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             slots: AHashMap::with_capacity(capacity),
