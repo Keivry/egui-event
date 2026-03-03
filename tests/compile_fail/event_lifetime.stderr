@@ -1,0 +1,5 @@
+error: #[derive(Event)] does not support lifetime parameters
+ --> tests/compile_fail/event_lifetime.rs:4:17
+  |
+4 | struct Lifetime<'a>(&'a str);
+  |                 ^^

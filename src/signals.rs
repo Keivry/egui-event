@@ -19,8 +19,6 @@ trait AnySlot<S>: Send + Sync {
     fn emit_any(&mut self, state: &mut S, event: &dyn Any);
     fn remove(&mut self, id: ObserverId) -> bool;
     fn observer_count(&self) -> usize;
-    /// Returns all [`ObserverId`]s stored in this slot.
-    fn observer_ids(&self) -> Vec<ObserverId>;
 }
 
 type ObserverEntry<S, E> = (ObserverId, Box<dyn FnMut(&mut S, &E) + Send + Sync>);
@@ -52,8 +50,6 @@ impl<S: 'static, E: Event> AnySlot<S> for TypedSlot<S, E> {
     }
 
     fn observer_count(&self) -> usize { self.observers.len() }
-
-    fn observer_ids(&self) -> Vec<ObserverId> { self.observers.iter().map(|(id, _)| *id).collect() }
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -230,12 +226,9 @@ impl<S: 'static> Signals<S> {
     /// [`Debug`] output will not count this type in `event_type_count`.
     pub fn clear<E: Event>(&mut self) {
         let type_id = TypeId::of::<E>();
-        if let Some(slot) = self.slots.get(&type_id) {
-            for id in slot.observer_ids() {
-                self.observer_types.remove(&id);
-            }
+        if self.slots.remove(&type_id).is_some() {
+            self.observer_types.retain(|_, v| *v != type_id);
         }
-        self.slots.remove(&type_id);
     }
 
     /// Remove all observers for all event types.

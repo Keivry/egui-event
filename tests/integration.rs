@@ -1224,3 +1224,24 @@ fn registry_debug_format() {
         "wrong registered_types: {dbg}"
     );
 }
+
+// ── EventRegistry::clear + try_events_mut coverage ─────────────────────────
+
+#[test]
+fn registry_clear_preserves_type_registration() {
+    let mut registry = EventRegistry::new();
+    registry.send(Ping);
+    registry.clear::<Ping>();
+    assert!(registry.contains::<Ping>(), "clear() should not unregister the type");
+    assert_eq!(registry.events::<Ping>().len(), 0);
+}
+
+#[test]
+fn registry_try_events_mut_direct() {
+    let mut registry = EventRegistry::new();
+    assert!(registry.try_events_mut::<Ping>().is_none(), "should be None before registration");
+    registry.register_event::<Ping>();
+    assert!(registry.try_events_mut::<Ping>().is_some(), "should be Some after registration");
+    registry.try_events_mut::<Ping>().unwrap().send(Ping);
+    assert_eq!(registry.events::<Ping>().len(), 1);
+}

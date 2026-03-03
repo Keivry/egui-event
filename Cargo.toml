@@ -15,6 +15,7 @@ egui-event-macros = { path = "egui-event-macros", optional = true }
 [dev-dependencies]
 egui-event-macros = { path = "egui-event-macros" }
 criterion = { version = "0.8", features = ["html_reports"] }
+trybuild = "1"
 eframe = { version = "0.33" }
 egui = { version = "0.33" }
 

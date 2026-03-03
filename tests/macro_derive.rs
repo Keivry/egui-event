@@ -192,3 +192,9 @@ fn event_set_are_send_sync() {
     assert_send_sync::<ButtonClicked>();
     assert_send_sync::<SliderMoved>();
 }
+
+#[test]
+fn macro_compile_fail_paths() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/compile_fail/*.rs");
+}
