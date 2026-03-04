@@ -1,7 +1,7 @@
 use {
     crate::{
-        Event,
         events::{EventInstance, Events},
+        Event,
     },
     std::{
         fmt,
@@ -133,8 +133,25 @@ impl<'a, E: Event> FusedIterator for EventCursor<'a, E> {}
 /// If no events were yielded (e.g. the cursor was never iterated, or was
 /// created on an empty event set), the tracker is left unchanged so that the
 /// reader's position is preserved for the next `read()` call.
+///
+/// If the thread is currently panicking (stack unwind), the cursor is **not**
+/// advanced. This preserves at-least-once delivery semantics on panic: the
+/// partially-consumed events remain readable after the panic is caught, rather
+/// than being silently skipped because the cursor was prematurely advanced
+/// during unwind.
+///
+/// **Limitation**: the guard uses [`std::thread::panicking`], which is
+/// thread-scoped, not closure-scoped. If an `EventCursor` is created and
+/// dropped inside a [`std::panic::catch_unwind`] handler that itself runs
+/// while the thread is already unwinding (nested `catch_unwind`), the guard
+/// will also skip the write-back for that inner cursor, even though the inner
+/// panic was caught. In practice this only matters when `catch_unwind` is
+/// nested inside an event handler.
 impl<'a, E: Event> Drop for EventCursor<'a, E> {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
         if let (Some(t), Some(count)) = (&mut self.tracker, self.last_event_count) {
             **t = count + 1;
         }
