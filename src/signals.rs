@@ -1,5 +1,5 @@
 use {
-    crate::{Event, signal::ObserverId},
+    crate::{signal::ObserverId, Event},
     ahash::AHashMap,
     std::{
         any::{Any, TypeId},
@@ -137,10 +137,11 @@ impl<S: 'static> Signals<S> {
 
     /// Creates a registry pre-allocated for `capacity` distinct event types.
     ///
-    /// Equivalent to [`new`](Self::new) but reserves space for `capacity` event-type
-    /// slots in the internal maps, reducing allocations when observers for many
-    /// different event types are expected. This is **not** the total observer count —
-    /// individual `Vec`s within each slot are allocated lazily.
+    /// Reserves space for `capacity` entries in the event-type slot map and in
+    /// the observer-id reverse index. The `capacity` value is a hint for the
+    /// **number of distinct event types** you plan to register observers for —
+    /// it is not the total observer count. Individual observer `Vec`s within
+    /// each slot are allocated lazily as observers are added.
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             slots: AHashMap::with_capacity(capacity),

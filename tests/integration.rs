@@ -781,7 +781,7 @@ fn signal_registry_remove_observer() {
     let _id_b = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0 * 2);
     reg.emit(&mut state, &Increment(1));
     assert_eq!(state.value, 3); // 1 + 2
-    // remove first observer
+                                // remove first observer
     assert!(reg.remove(id_a));
     reg.emit(&mut state, &Increment(1));
     assert_eq!(state.value, 5); // 3 + 2 (only _id_b fires)
@@ -1225,23 +1225,179 @@ fn registry_debug_format() {
     );
 }
 
-// ── EventRegistry::clear + try_events_mut coverage ─────────────────────────
+// ── Audit fix regression tests ──────────────────────────────────────────────
+
+// T1: B1 regression — EventRegistry::update() must not stack-overflow.
+// If AnyEvents::update() recurses into itself the test will crash with a
+// stack-overflow rather than pass. The test exercises the dyn AnyEvents path
+// that was previously broken.
+#[test]
+fn registry_update_does_not_recurse() {
+    let mut registry = EventRegistry::new();
+    registry.send(Ping);
+    registry.send(Count(1));
+    // Two calls to update() to exercise both buffer rotations.
+    registry.update();
+    registry.update();
+    // Events sent before the first update are expired after two cycles.
+    assert_eq!(registry.events::<Ping>().len(), 0);
+    assert_eq!(registry.events::<Count>().len(), 0);
+}
+
+// T1b: clear_all() via dyn AnyEvents must also not recurse.
+#[test]
+fn registry_clear_all_does_not_recurse() {
+    let mut registry = EventRegistry::new();
+    registry.send(Ping);
+    registry.send(Count(42));
+    registry.clear_all();
+    assert_eq!(registry.events::<Ping>().len(), 0);
+    assert_eq!(registry.events::<Count>().len(), 0);
+}
+
+// T2: Reader that falls 3+ update cycles behind must not see expired events.
+#[test]
+fn reader_loses_events_after_two_update_cycles() {
+    let mut events = Events::<Count>::new();
+    let mut reader = EventReader::<Count>::new();
+
+    events.send(Count(1));
+    // Cycle 1 → 2
+    events.update();
+    // Cycle 2 → 3: the buffer containing Count(1) is cleared here
+    events.update();
+    // Cycle 3 → 4
+    events.update();
+
+    // Reader cursor is still at 0 but Count(1) is long gone.
+    let values: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+    assert!(
+        values.is_empty(),
+        "expired events must be invisible: {values:?}"
+    );
+}
+
+// T3: clear() → send() → update() full cycle is readable.
+#[test]
+fn clear_then_send_then_update_readable() {
+    let mut events = Events::<Count>::new();
+    let mut reader = EventReader::<Count>::new();
+
+    events.send(Count(1));
+    events.send(Count(2));
+    events.clear();
+
+    // New events after clear.
+    events.send(Count(99));
+
+    // Rotate once.
+    events.update();
+
+    // Only Count(99) should be visible.
+    let values: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+    assert_eq!(values, vec![99]);
+}
+
+// T5: Signals::clear::<E>() followed by remove() on a cleared ObserverId
+// returns false without panicking.
+#[test]
+fn signals_clear_type_then_remove_returns_false() {
+    let mut reg = Signals::<AppState>::new();
+    let id = reg.observe(|_s: &mut AppState, _e: &Increment| {});
+    reg.clear::<Increment>();
+    // id is no longer in the reverse index — remove() must return false.
+    assert!(!reg.remove(id));
+}
+
+// T6: EventCursor drop during panic does NOT advance the reader cursor.
+// After catching the panic, the same events must still be readable.
+#[test]
+fn cursor_drop_on_panic_does_not_advance_cursor() {
+    let mut events = Events::<Count>::new();
+    let mut reader = EventReader::<Count>::new();
+
+    events.send(Count(10));
+    events.send(Count(20));
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut cursor = reader.read(&events);
+        let _ = cursor.next(); // yields Count(10), records last_event_count = 0
+        panic!("simulated handler panic");
+    }));
+    assert!(result.is_err(), "panic should have been caught");
+
+    // Cursor was dropped during unwind; the cursor must NOT have advanced.
+    // Both events must still be readable.
+    let values: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+    assert_eq!(
+        values,
+        vec![10, 20],
+        "cursor must not advance on panic unwind; got: {values:?}"
+    );
+}
+
+// T7: A freshly created EventReader only sees events in the current double
+// buffer — it must not "replay" events that were sent in a previous cycle and
+// have already expired.
+#[test]
+fn late_reader_only_sees_current_buffer_events() {
+    let mut events = Events::<Count>::new();
+
+    // Cycle 1: send and rotate — Count(1) moves to the "old" buffer.
+    events.send(Count(1));
+    events.update();
+
+    // Cycle 2: send another event in the current buffer.
+    events.send(Count(2));
+
+    // A reader created now starts its cursor at 0, so it *can* see both
+    // buffered events (that is the expected design for a fresh reader).
+    let mut reader = EventReader::<Count>::new();
+    let values: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+    assert_eq!(
+        values,
+        vec![1, 2],
+        "fresh reader should see both buffered events"
+    );
+
+    // Rotate twice to expire everything.
+    events.update();
+    events.update();
+
+    // Now send a new event — the reader must only see this one.
+    events.send(Count(3));
+    let values: Vec<i32> = reader.read(&events).map(|c| c.0).collect();
+    assert_eq!(
+        values,
+        vec![3],
+        "reader must not replay expired events after two rotations"
+    );
+}
 
 #[test]
 fn registry_clear_preserves_type_registration() {
     let mut registry = EventRegistry::new();
     registry.send(Ping);
     registry.clear::<Ping>();
-    assert!(registry.contains::<Ping>(), "clear() should not unregister the type");
+    assert!(
+        registry.contains::<Ping>(),
+        "clear() should not unregister the type"
+    );
     assert_eq!(registry.events::<Ping>().len(), 0);
 }
 
 #[test]
 fn registry_try_events_mut_direct() {
     let mut registry = EventRegistry::new();
-    assert!(registry.try_events_mut::<Ping>().is_none(), "should be None before registration");
+    assert!(
+        registry.try_events_mut::<Ping>().is_none(),
+        "should be None before registration"
+    );
     registry.register_event::<Ping>();
-    assert!(registry.try_events_mut::<Ping>().is_some(), "should be Some after registration");
+    assert!(
+        registry.try_events_mut::<Ping>().is_some(),
+        "should be Some after registration"
+    );
     registry.try_events_mut::<Ping>().unwrap().send(Ping);
     assert_eq!(registry.events::<Ping>().len(), 1);
 }

@@ -1,5 +1,5 @@
 use {
-    crate::{Event, EventRegistry, reader::EventReader},
+    crate::{reader::EventReader, Event, EventRegistry},
     std::{any::TypeId, fmt, marker::PhantomData},
 };
 
@@ -40,6 +40,12 @@ where
         let Some(events) = registry.try_events::<E>() else {
             return;
         };
+        debug_assert!(
+            self.reader.last_event_count <= events.event_count(),
+            "reader cursor ({}) is ahead of event_count ({}); event storage may have been replaced",
+            self.reader.last_event_count,
+            events.event_count(),
+        );
         if events.event_count() <= self.reader.last_event_count {
             return;
         }
