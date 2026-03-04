@@ -24,6 +24,12 @@ impl<E: Event> Default for EventSequence<E> {
 }
 
 /// Double-buffered typed event storage. Events persist for 2 update cycles.
+///
+/// Events sent in cycle N are readable in cycles N and N+1. After two calls to
+/// [`update`](Self::update) without being read, events are **permanently
+/// discarded** — readers that fall more than one cycle behind will silently
+/// miss those events. Design your frame loop so that every active
+/// [`EventReader`](crate::EventReader) calls `read()` at least once per cycle.
 #[derive(Debug)]
 pub struct Events<E: Event> {
     events_a: EventSequence<E>,
@@ -108,6 +114,15 @@ impl<E: Event> Events<E> {
         }
     }
 
+    /// Returns a non-tracking iterator starting from `last_event_count`.
+    ///
+    /// Unlike [`EventReader::read`], calling this method **does not advance any
+    /// reader cursor** — the same events will be yielded again on the next call
+    /// with the same `last_event_count`. Use this when you want a snapshot view
+    /// without side-effects (e.g. for `is_empty` checks or one-off inspections).
+    ///
+    /// Events older than 2 [`update`](Self::update) cycles are no longer
+    /// accessible regardless of the value of `last_event_count`.
     pub fn iter_from(&self, last_event_count: usize) -> crate::reader::EventCursor<'_, E> {
         self.iter_from_impl(last_event_count, None)
     }
@@ -162,9 +177,11 @@ impl<E: Event> AnyEvents for Events<E> {
     // Delegates to the concrete `Self` via `dyn Any` — required for type erasure.
     fn as_any_mut(&mut self) -> &mut dyn Any { self }
 
-    // Delegates to `Events<E>::update()` on the concrete type.
-    fn update(&mut self) { self.update(); }
+    // Delegates to `Events<E>::update()` on the concrete type via UFCS to
+    // avoid recursing into `AnyEvents::update` (which has the same name).
+    fn update(&mut self) { Events::<E>::update(self); }
 
-    // Delegates to `Events<E>::clear()` on the concrete type.
-    fn clear(&mut self) { self.clear(); }
+    // Delegates to `Events<E>::clear()` on the concrete type via UFCS to
+    // avoid recursing into `AnyEvents::clear` (which has the same name).
+    fn clear(&mut self) { Events::<E>::clear(self); }
 }
