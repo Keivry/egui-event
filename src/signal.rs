@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 use {crate::Event, std::fmt};
 
 /// A unique identifier for an observer registered with a [`Signal<E>`].

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //! Type-safe, double-buffered event system for [egui](https://github.com/emilk/egui) applications.
 //!
 //! Inspired by [Bevy](https://bevyengine.org/)'s `Events<T>` / `EventReader<T>`.
