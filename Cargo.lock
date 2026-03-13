@@ -996,6 +996,8 @@ dependencies = [
 [[package]]
 name = "egui-event-macros"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66e72166f896e1f6a3f8f802313b478b932188b96f8396a54724ab097e60054d"
 dependencies = [
  "quote",
  "syn",

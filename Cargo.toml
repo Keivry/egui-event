@@ -4,21 +4,20 @@ version = "0.5.1"
 edition = "2024"
 description = "Type-safe event system for egui applications, inspired by bevy's Events<T>"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/keivry/egui-event"
+homepage = "https://github.com/keivry/egui-event"
 keywords = ["egui", "event", "observer", "dispatcher", "reactive"]
 categories = ["gui", "game-engines"]
 
-[workspace]
-members = [".", "egui-event-macros"]
-
 [dependencies]
 ahash = "0.8"
-egui-event-macros = { path = "egui-event-macros", optional = true }
+egui-event-macros = { version = "0.1", optional = true }
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }
 eframe = { version = "0.33" }
 egui = { version = "0.33" }
-egui-event-macros = { path = "egui-event-macros" }
+egui-event-macros = "0.1"
 trybuild = "1"
 
 [features]
