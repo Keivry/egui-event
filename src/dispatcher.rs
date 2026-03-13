@@ -1,5 +1,5 @@
 use {
-    crate::{reader::EventReader, Event, EventRegistry},
+    crate::{Event, EventRegistry, reader::EventReader},
     std::{any::TypeId, fmt, marker::PhantomData},
 };
 

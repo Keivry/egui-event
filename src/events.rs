@@ -43,6 +43,7 @@ impl<E: Event> Default for Events<E> {
 }
 
 impl<E: Event> Events<E> {
+    /// Creates a new, empty double-buffered event storage.
     pub fn new() -> Self {
         Self {
             events_a: EventSequence::default(),
@@ -52,6 +53,11 @@ impl<E: Event> Events<E> {
         }
     }
 
+    /// Appends `event` to the current write buffer.
+    ///
+    /// The event is assigned a monotonically increasing `event_count` index and
+    /// becomes readable by [`EventReader`](crate::EventReader)s in this and the
+    /// next update cycle.
     pub fn send(&mut self, event: E) {
         let event_instance = EventInstance {
             event,
@@ -68,6 +74,13 @@ impl<E: Event> Events<E> {
         self.event_count += 1;
     }
 
+    /// Rotates the double buffer: clears the stale buffer and makes the current
+    /// write buffer the new read buffer.
+    ///
+    /// Call this **once per frame** (typically via
+    /// [`EventRegistry::update`](crate::EventRegistry::update)). Events sent before this call
+    /// remain readable for one more cycle; after two consecutive `update()` calls without being
+    /// read, they are permanently lost.
     pub fn update(&mut self) {
         let old = if self.write_to_b {
             &mut self.events_a
@@ -93,6 +106,11 @@ impl<E: Event> Events<E> {
         }
     }
 
+    /// Discards all events in both buffers immediately.
+    ///
+    /// Resets internal cursors so that readers started after `clear()` will not
+    /// see any previously sent events. Prefer calling [`update`](Self::update)
+    /// per frame unless you explicitly need to drop all pending events now.
     pub fn clear(&mut self) {
         self.events_a.events.clear();
         self.events_a.start_event_count = self.event_count;
@@ -100,10 +118,16 @@ impl<E: Event> Events<E> {
         self.events_b.start_event_count = self.event_count;
     }
 
+    /// Total number of events currently held across both buffers.
     pub fn len(&self) -> usize { self.events_a.events.len() + self.events_b.events.len() }
 
+    /// Returns `true` if both buffers are empty.
     pub fn is_empty(&self) -> bool { self.len() == 0 }
 
+    /// Monotonically increasing count of all events ever sent to this storage.
+    ///
+    /// Used by [`EventReader`](crate::EventReader) cursors to track their read position.
+    /// Never resets, even after [`clear`](Self::clear) or [`update`](Self::update).
     pub fn event_count(&self) -> usize { self.event_count }
 
     fn buffers(&self) -> (&EventSequence<E>, &EventSequence<E>) {

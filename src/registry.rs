@@ -1,11 +1,11 @@
 use {
     crate::{
-        events::{AnyEvents, Events},
         Event,
+        events::{AnyEvents, Events},
     },
     ahash::AHashMap,
     std::{
-        any::{type_name, TypeId},
+        any::{TypeId, type_name},
         fmt,
     },
 };
@@ -34,12 +34,17 @@ impl fmt::Debug for EventRegistry {
 }
 
 impl EventRegistry {
+    /// Creates a new, empty registry with no event types registered.
     pub fn new() -> Self {
         Self {
             storages: AHashMap::new(),
         }
     }
 
+    /// Explicitly pre-registers event type `E` without sending any event.
+    ///
+    /// Optional — [`send`](Self::send) auto-registers on first use. Call this
+    /// when you need [`events`](Self::events) to succeed before the first `send`.
     pub fn register_event<E: Event>(&mut self) {
         self.storages
             .entry(TypeId::of::<E>())
@@ -101,24 +106,33 @@ impl EventRegistry {
         self.get_storage_mut::<E>()
     }
 
+    /// Rotates the double buffers for **all** registered event types.
+    ///
+    /// Call once per frame, typically at the start of `App::update`.
     pub fn update(&mut self) {
         for storage in self.storages.values_mut() {
             storage.update();
         }
     }
 
+    /// Immediately discards all events of type `E` in both buffers.
+    ///
+    /// No-op if `E` is not registered.
     pub fn clear<E: Event>(&mut self) {
         if let Some(storage) = self.get_storage_mut::<E>() {
             storage.clear();
         }
     }
 
+    /// Immediately discards all events across every registered type.
     pub fn clear_all(&mut self) {
         for storage in self.storages.values_mut() {
             storage.clear();
         }
     }
 
+    /// Returns `true` if event type `E` has been registered (via [`send`](Self::send)
+    /// or [`register_event`](Self::register_event)).
     pub fn contains<E: Event>(&self) -> bool { self.storages.contains_key(&TypeId::of::<E>()) }
 
     fn get_storage<E: Event>(&self) -> Option<&Events<E>> {

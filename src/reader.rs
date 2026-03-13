@@ -1,7 +1,7 @@
 use {
     crate::{
-        events::{EventInstance, Events},
         Event,
+        events::{EventInstance, Events},
     },
     std::{
         fmt,

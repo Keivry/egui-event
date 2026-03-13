@@ -1,5 +1,5 @@
 use {
-    crate::{signal::ObserverId, Event},
+    crate::{Event, signal::ObserverId},
     ahash::AHashMap,
     std::{
         any::{Any, TypeId},

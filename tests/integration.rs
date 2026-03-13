@@ -781,7 +781,7 @@ fn signal_registry_remove_observer() {
     let _id_b = reg.observe(|s: &mut AppState, e: &Increment| s.value += e.0 * 2);
     reg.emit(&mut state, &Increment(1));
     assert_eq!(state.value, 3); // 1 + 2
-                                // remove first observer
+    // remove first observer
     assert!(reg.remove(id_a));
     reg.emit(&mut state, &Increment(1));
     assert_eq!(state.value, 5); // 3 + 2 (only _id_b fires)
