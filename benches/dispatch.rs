@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 use {
     criterion::{Criterion, criterion_group, criterion_main},
     egui_event::{Dispatcher, Event, EventReader, EventRegistry, Events, Signal},

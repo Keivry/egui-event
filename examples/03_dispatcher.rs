@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Example: using Dispatcher<S> for event → handler routing.
 //
 // Three handler forms: free fn, Type::method, closure.

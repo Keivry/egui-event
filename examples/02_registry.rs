@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Example: using EventRegistry with derive macro
 
 use {

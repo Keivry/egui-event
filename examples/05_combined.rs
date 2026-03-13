@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //! Example 05: Dispatcher<S> + Signals<S> — combined pattern
 //!
 //! Demonstrates the two-layer architecture for egui apps:

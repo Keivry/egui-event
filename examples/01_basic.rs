@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 // Example: basic usage of Events<T> and EventReader<T>
 
 use egui_event::{Event, EventReader, Events};
@@ -34,7 +36,8 @@ fn main() {
     {
         let cursor = reader.read(&events);
         println!("Unread events in frame 2: {}", cursor.len());
-    } // block required to release the mutable borrow on `reader` before the next `reader.read(...)` call
+    } // block required to release the mutable borrow on `reader` before the next `reader.read(...)`
+    // call
 
     // Send a new event
     events.send(Message {
