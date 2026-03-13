@@ -1,5 +1,5 @@
 error: #[derive(EventSet)] is only supported on enums
- --> tests/compile_fail/event_set_struct.rs:4:8
+ --> tests/compile_fail/event_set_struct.rs:6:8
   |
-4 | struct NotAnEnum {
+6 | struct NotAnEnum {
   |        ^^^^^^^^^

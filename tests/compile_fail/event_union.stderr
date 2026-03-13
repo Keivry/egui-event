@@ -1,5 +1,5 @@
 error: #[derive(Event)] is only supported on structs and enums, not unions
- --> tests/compile_fail/event_union.rs:4:7
+ --> tests/compile_fail/event_union.rs:6:7
   |
-4 | union MyUnion {
+6 | union MyUnion {
   |       ^^^^^^^

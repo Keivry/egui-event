@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 #![allow(dead_code)]
 
 use {egui_event::Event, egui_event_macros::Event as DeriveEvent};

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 use egui_event::{Dispatcher, Event, EventReader, EventRegistry, Events, Signal, Signals};
 
 // Test event types

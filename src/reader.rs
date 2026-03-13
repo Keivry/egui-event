@@ -71,7 +71,7 @@ pub struct EventCursor<'a, E: Event> {
     iter: Chain<Iter<'a, EventInstance<E>>, Iter<'a, EventInstance<E>>>,
     unread: usize,
     /// Optional back-pointer into the owning reader's `last_event_count`.
-    /// `None` for non-tracking iterators (e.g. from `Events::iter_since`).
+    /// `None` for non-tracking iterators (e.g. from `Events::iter_from`).
     tracker: Option<&'a mut usize>,
     /// The `event_count` of the most recently yielded event instance.
     /// `None` if no events have been yielded yet (tracker left untouched on drop).
